@@ -46,7 +46,8 @@ rockchip/rk3566/6.18/docker/
 
 - 产出 912 `=y` + 16 `=m`；
 - 实测 `Image` 约 10.9 MiB，BSP tar 6.4 MiB，17 个模块；
-- 保留 Docker/Podman 容器栈：namespaces、cgroups v2、overlayfs、veth、bridge、macvlan、ipvlan、binfmt_misc、seccomp；
+- 保留 Docker/Podman 容器栈：namespaces、cgroups v2、overlayfs、veth、bridge、macvlan、ipvlan、seccomp；
+  （不启用 `BINFMT_MISC`：项目只运行 aarch64 镜像，不需要 qemu-user 异构执行）
 - 保留 `NFT_FIB` / `NFT_FIB_IPV4` / `NFT_FIB_IPV6` / `NFT_FIB_INET`（netavark）；
 - 仍然是纯 nftables：`NETFILTER_XTABLES` / `IP_NF_*` 不启用；
 - golden 对照：`tests/golden/rockchip/rk3566/6.18/docker.config`。
