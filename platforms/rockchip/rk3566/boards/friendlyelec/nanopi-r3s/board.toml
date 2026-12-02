@@ -1,0 +1,40 @@
+board = "nanopi-r3s"
+board_vendor = "friendlyelec"
+board_model = "NanoPi R3S"
+status = "supported"
+maintainer = ["allenmagic"]
+introduced = 2024
+
+soc_vendor = "rockchip"
+soc = "rk3566"
+kernel_series = "6.18"
+
+# 默认参与 push 自动构建的裁剪模式列表
+modes = ["minimal", "docker"]
+
+[uboot]
+# 按板卡锁定 U-Boot tag
+tag = "v2026.01"
+defconfig = "nanopi-r3s-rk3566_defconfig"
+rkbin_tpl_glob = "rkbin/bin/rk35/rk3566_ddr_1056MHz_v*.bin"
+# RK3566 复用 RK3568 的 BL31
+rkbin_bl31_glob = "rkbin/bin/rk35/rk3568_bl31_v*.elf"
+min_size_bytes = 8912896
+
+[kernel]
+dtb_target = "rockchip/rk3566-nanopi-r3s.dtb"
+dtb_output_name = "rk3566-nanopi-r3s.dtb"
+board_dts_overlays = []
+firmware_files = [
+  "rtl_nic/rtl8168h-2.fw",
+]
+
+[console]
+device = "ttyS2"
+baudrate = 1500000
+
+[image]
+partition_table = "gpt"
+bootloader_file = "bootloader/u-boot-rockchip.bin"
+bootloader_seek_sectors = 64
+first_part_start_mib = 16

@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Validate BSP metadata and generate GitHub Actions matrices.
+
+Usage:
+    python3 scripts/gen-matrix.py
+    python3 scripts/gen-matrix.py --target-board radxa-e20c
+    python3 scripts/gen-matrix.py --target-soc rk3528 --all
+    TARGET_BOARD=... python3 scripts/gen-matrix.py
+
+When GITHUB_OUTPUT is set, writes compact JSON arrays to:
+    kernel_matrix / uboot_matrix / package_matrix
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    sys.exit("Python 3.11+ is required (tomllib)")
+
+ROOT = Path(__file__).resolve().parents[1]
+STATUSES = {"supported", "testing", "developing"}
+PARTITION_TABLES = {"gpt"}
+
+
+class BspError(RuntimeError):
+    pass
+
+
+def rel(path: Path) -> str:
+    return str(path.relative_to(ROOT))
+
+
+def load_toml(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as fh:
+            return tomllib.load(fh)
+    except FileNotFoundError as exc:
+        raise BspError(f"missing file: {path.relative_to(ROOT)}") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise BspError(f"invalid TOML: {path.relative_to(ROOT)}: {exc}") from exc
+
+
+def require(
+    mapping: dict[str, Any],
+    key: str,
+    where: str,
+    typ: type | tuple[type, ...] | None = None,
+) -> Any:
+    if key not in mapping:
+        raise BspError(f"{where}: missing required key '{key}'")
+    value = mapping[key]
+    if typ is not None and not isinstance(value, typ):
+        raise BspError(f"{where}: '{key}' must be {typ}, got {type(value).__name__}")
+    return value
+
+
+def resolve_feature(soc_vendor: str, soc: str, name: str) -> Path:
+    candidates = [
+        ROOT / "kernel" / "features" / soc_vendor / soc / f"{name}.cfg",
+        ROOT / "kernel" / "features" / soc_vendor / f"{name}.cfg",
+        ROOT / "kernel" / "features" / "common" / f"{name}.cfg",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise BspError(
+        f"feature '{name}' not found for {soc_vendor}/{soc}; looked in: "
+        + ", ".join(rel(p) for p in candidates)
+    )
+
+
+def resolve_overlay(soc_vendor: str, soc: str, name: str) -> Path | None:
+    path = ROOT / "platforms" / soc_vendor / soc / "overlays" / f"{name}.dtso"
+    return path if path.is_file() else None
+
+
+def resolve_mode(soc_vendor: str, soc: str, mode_name: str, modes: dict[str, Any]) -> dict[str, Any]:
+    mode = modes["modes"].get(mode_name)
+    if mode is None:
+        raise BspError(f"mode '{mode_name}' is not defined in kernel/modes.toml")
+
+    features = [rel(resolve_feature(soc_vendor, soc, item)) for item in mode.get("features", [])]
+    overlays: list[str] = []
+    missing: list[str] = []
+    for item in mode.get("dts_overlays", []):
+        found = resolve_overlay(soc_vendor, soc, item)
+        if found is None:
+            missing.append(item)
+        else:
+            overlays.append(rel(found))
+
+    return {
+        "features": features,
+        "overlays": overlays,
+        "missing_overlays": missing,
+    }
+
+
+def board_rel_parts(path: Path) -> tuple[str, str, str, str]:
+    parts = path.relative_to(ROOT).parts
+    if len(parts) != 7 or parts[0] != "platforms" or parts[3] != "boards" or parts[6] != "board.toml":
+        raise BspError(f"unexpected board.toml path: {rel(path)}")
+    return parts[1], parts[2], parts[4], parts[5]  # soc_vendor, soc, board_vendor, board
+
+
+def discover_boards() -> list[tuple[Path, dict[str, Any]]]:
+    return [
+        (path, load_toml(path))
+        for path in sorted((ROOT / "platforms").glob("*/*/boards/*/*/board.toml"))
+    ]
+
+
+def validate_board(
+    path: Path,
+    data: dict[str, Any],
+    versions: dict[str, Any],
+    modes: dict[str, Any],
+) -> dict[str, Any]:
+    soc_vendor, soc, board_vendor, board = board_rel_parts(path)
+    board_id = f"{board_vendor}-{board}"
+    where = rel(path)
+
+    if require(data, "board", where, str) != board:
+        raise BspError(f"{where}: board must equal directory name '{board}'")
+    if require(data, "board_vendor", where, str) != board_vendor:
+        raise BspError(f"{where}: board_vendor must equal directory name '{board_vendor}'")
+    if require(data, "soc_vendor", where, str) != soc_vendor:
+        raise BspError(f"{where}: soc_vendor must equal '{soc_vendor}'")
+    if require(data, "soc", where, str) != soc:
+        raise BspError(f"{where}: soc must equal '{soc}'")
+
+    status = require(data, "status", where, str)
+    if status not in STATUSES:
+        raise BspError(f"{where}: status must be one of {sorted(STATUSES)}")
+
+    if "maintainer" in data:
+        maintainer = data["maintainer"]
+        if not isinstance(maintainer, list) or not all(isinstance(x, str) for x in maintainer):
+            raise BspError(f"{where}: maintainer must be an array of strings")
+    if "introduced" in data and not isinstance(data["introduced"], int):
+        raise BspError(f"{where}: introduced must be an integer year")
+
+    series = require(data, "kernel_series", where, str)
+    if series not in versions.get("series", {}):
+        raise BspError(f"{where}: kernel_series '{series}' is not in kernel/versions.toml")
+
+    board_modes = require(data, "modes", where, list)
+    if not board_modes:
+        raise BspError(f"{where}: modes must not be empty")
+    for mode_name in board_modes:
+        if mode_name not in modes.get("modes", {}):
+            raise BspError(f"{where}: mode '{mode_name}' is not in kernel/modes.toml")
+
+    uboot = require(data, "uboot", where, dict)
+    require(uboot, "tag", f"{where} [uboot]", str)
+    require(uboot, "defconfig", f"{where} [uboot]", str)
+    require(uboot, "min_size_bytes", f"{where} [uboot]", int)
+    if soc_vendor == "rockchip":
+        require(uboot, "rkbin_tpl_glob", f"{where} [uboot]", str)
+        require(uboot, "rkbin_bl31_glob", f"{where} [uboot]", str)
+
+    kernel = require(data, "kernel", where, dict)
+    require(kernel, "dtb_target", f"{where} [kernel]", str)
+    require(kernel, "dtb_output_name", f"{where} [kernel]", str)
+
+    kernel_group = kernel.get("kernel_group", board_id)
+    if not isinstance(kernel_group, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", kernel_group):
+        raise BspError(
+            f"{where}: kernel.kernel_group must be a lowercase slug "
+            f"(letters/digits/hyphen), got {kernel_group!r}"
+        )
+
+    for item in kernel.get("board_dts_overlays", []):
+        candidates = [
+            path.parent / item,
+            path.parent / "overlays" / item,
+            path.parent / "overlays" / f"{item}.dtso",
+        ]
+        if not any(candidate.is_file() for candidate in candidates):
+            raise BspError(f"{where}: board overlay not found: {item}")
+
+    for item in kernel.get("firmware_files", []):
+        if not isinstance(item, str):
+            raise BspError(f"{where}: firmware_files entries must be strings")
+
+    console = require(data, "console", where, dict)
+    require(console, "device", f"{where} [console]", str)
+    require(console, "baudrate", f"{where} [console]", int)
+
+    image = require(data, "image", where, dict)
+    partition_table = image.get("partition_table", "gpt")
+    if partition_table not in PARTITION_TABLES:
+        raise BspError(f"{where}: image.partition_table '{partition_table}' is not supported")
+    require(image, "bootloader_file", f"{where} [image]", str)
+    require(image, "bootloader_seek_sectors", f"{where} [image]", int)
+    require(image, "first_part_start_mib", f"{where} [image]", int)
+
+    resolved_modes = {
+        mode_name: resolve_mode(soc_vendor, soc, mode_name, modes)
+        for mode_name in board_modes
+    }
+
+    return {
+        "board_id": board_id,
+        "board": board,
+        "board_vendor": board_vendor,
+        "board_model": data.get("board_model", board),
+        "status": status,
+        "soc_vendor": soc_vendor,
+        "soc": soc,
+        "kernel_series": series,
+        "kernel_group": kernel_group,
+        "modes": board_modes,
+        "uboot": uboot,
+        "kernel": kernel,
+        "console": console,
+        "image": image,
+        "resolved_modes": resolved_modes,
+        "path": str(path.parent.relative_to(ROOT)),
+    }
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target-board", default=os.environ.get("TARGET_BOARD", ""))
+    parser.add_argument("--target-soc", default=os.environ.get("TARGET_SOC", ""))
+    parser.add_argument("--target-series", default=os.environ.get("TARGET_SERIES", ""))
+    parser.add_argument("--target-mode", default=os.environ.get("TARGET_MODE", ""))
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        default=os.environ.get("INCLUDE_ALL", "").lower() in {"1", "true", "yes"},
+        help="Include testing/developing boards even without explicit filters",
+    )
+    parser.add_argument("--quiet", action="store_true")
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+
+    versions = load_toml(ROOT / "kernel" / "versions.toml")
+    modes = load_toml(ROOT / "kernel" / "modes.toml")
+
+    if args.target_series and args.target_series not in versions.get("series", {}):
+        raise BspError(f"unknown target series: {args.target_series}")
+    if args.target_mode and args.target_mode not in modes.get("modes", {}):
+        raise BspError(f"unknown target mode: {args.target_mode}")
+
+    validated = [
+        validate_board(path, data, versions, modes)
+        for path, data in discover_boards()
+    ]
+
+    ids = [board["board_id"] for board in validated]
+    if len(ids) != len(set(ids)):
+        raise BspError("duplicate BOARD_ID detected")
+
+    if args.target_board:
+        if not any(board["board_id"] == args.target_board or board["board"] == args.target_board for board in validated):
+            raise BspError(f"target board not found: {args.target_board}")
+
+    explicit_filter = any(
+        [args.target_board, args.target_soc, args.target_series, args.target_mode, args.all]
+    )
+
+    selected: list[dict[str, Any]] = []
+    for board in validated:
+        if args.target_board and args.target_board not in (board["board_id"], board["board"]):
+            continue
+        if args.target_soc and args.target_soc != board["soc"]:
+            continue
+        if args.target_series and args.target_series != board["kernel_series"]:
+            continue
+        if not explicit_filter and board["status"] != "supported":
+            continue
+        selected.append(board)
+
+    def build_modes(board: dict[str, Any]) -> list[str]:
+        if args.target_mode:
+            return [args.target_mode]
+        return list(board["modes"])
+
+    kernel_groups: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    uboot_entries: dict[str, dict[str, Any]] = {}
+    package_entries: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for board in selected:
+        sv, soc, series = board["soc_vendor"], board["soc"], board["kernel_series"]
+        kernel_version = versions["series"][series]
+        uboot_entries[board["board_id"]] = {
+            "board_id": board["board_id"],
+            "board": board["board"],
+            "board_vendor": board["board_vendor"],
+            "soc_vendor": sv,
+            "soc": soc,
+            "tag": board["uboot"]["tag"],
+            "defconfig": board["uboot"]["defconfig"],
+            "rkbin_tpl_glob": board["uboot"].get("rkbin_tpl_glob", ""),
+            "rkbin_bl31_glob": board["uboot"].get("rkbin_bl31_glob", ""),
+            "min_size_bytes": board["uboot"]["min_size_bytes"],
+        }
+
+        for mode_name in build_modes(board):
+            resolved = board["resolved_modes"].get(mode_name)
+            if resolved is None:
+                resolved = resolve_mode(sv, soc, mode_name, modes)
+
+            key = (sv, soc, series, mode_name, board["kernel_group"])
+            profile_dir = ROOT / "kernel" / "profiles" / sv / soc / series / mode_name
+            profile_fragments = (
+                [rel(path) for path in sorted(profile_dir.glob("*.cfg"))]
+                if profile_dir.is_dir()
+                else []
+            )
+            group = kernel_groups.setdefault(
+                key,
+                {
+                    "soc_vendor": sv,
+                    "soc": soc,
+                    "series": series,
+                    "mode": mode_name,
+                    "kernel_group": board["kernel_group"],
+                    "localversion": f"-{board['kernel_group']}-{mode_name}",
+                    "kernel_tag": kernel_version["tag"],
+                    "kernel_repo": kernel_version["repo"],
+                    "base": "allnoconfig" if profile_fragments else "defconfig",
+                    "profile_fragments": profile_fragments,
+                    "soc_cfg": f"platforms/{sv}/{soc}/kernel.cfg",
+                    "series_extra": f"kernel/series/{series}/extra.cfg",
+                    "features": [] if profile_fragments else resolved["features"],
+                    "overlays": resolved["overlays"],
+                    "missing_overlays": resolved["missing_overlays"],
+                    "boards": [],
+                    "board_cfgs": [],
+                    "dtb_targets": [],
+                },
+            )
+            group["boards"].append(board["board_id"])
+            group["board_cfgs"].append(f"{board['path']}/kernel.cfg")
+            group["dtb_targets"].append(board["kernel"]["dtb_target"])
+
+            package_entries[(board["board_id"], mode_name)] = {
+                "board_id": board["board_id"],
+                "board": board["board"],
+                "board_vendor": board["board_vendor"],
+                "board_model": board["board_model"],
+                "status": board["status"],
+                "soc_vendor": sv,
+                "soc": soc,
+                "series": series,
+                "mode": mode_name,
+                "kernel_group": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
+                "kernel_localversion": f"-{board['kernel_group']}-{mode_name}",
+                "kernel_tag": kernel_version["tag"],
+                "uboot_tag": board["uboot"]["tag"],
+                "dtb_target": board["kernel"]["dtb_target"],
+                "dtb_output_name": board["kernel"]["dtb_output_name"],
+                "console_device": board["console"]["device"],
+                "console_baudrate": board["console"]["baudrate"],
+                "partition_table": board["image"].get("partition_table", "gpt"),
+                "bootloader_file": board["image"]["bootloader_file"],
+                "bootloader_seek_sectors": board["image"]["bootloader_seek_sectors"],
+                "first_part_start_mib": board["image"]["first_part_start_mib"],
+            }
+
+    kernel_matrix = []
+    for group in kernel_groups.values():
+        for field in ("boards", "board_cfgs", "dtb_targets", "overlays", "missing_overlays"):
+            group[field] = sorted(set(group[field]))
+        kernel_matrix.append(group)
+    kernel_matrix.sort(
+        key=lambda item: (
+            item["soc_vendor"],
+            item["soc"],
+            item["series"],
+            item["mode"],
+            item["kernel_group"],
+        )
+    )
+
+    uboot_matrix = sorted(uboot_entries.values(), key=lambda item: item["board_id"])
+    package_matrix = sorted(package_entries.values(), key=lambda item: (item["board_id"], item["mode"]))
+
+    result = {
+        "boards": sorted(
+            [
+                {
+                    "board_id": board["board_id"],
+                    "board": board["board"],
+                    "board_vendor": board["board_vendor"],
+                    "soc_vendor": board["soc_vendor"],
+                    "soc": board["soc"],
+                    "series": board["kernel_series"],
+                    "status": board["status"],
+                    "modes": board["modes"],
+                }
+                for board in validated
+            ],
+            key=lambda item: item["board_id"],
+        ),
+        "kernel": kernel_matrix,
+        "uboot": uboot_matrix,
+        "package": package_matrix,
+    }
+
+    if not args.quiet:
+        print(json.dumps(result, indent=2))
+
+    if github_output := os.environ.get("GITHUB_OUTPUT"):
+        with open(github_output, "a", encoding="utf-8") as fh:
+            for key, value in (
+                ("kernel_matrix", kernel_matrix),
+                ("uboot_matrix", uboot_matrix),
+                ("package_matrix", package_matrix),
+            ):
+                fh.write(f"{key}={json.dumps(value, separators=(',', ':'))}\n")
+
+    print(
+        f"validated {len(validated)} board(s); selected {len(selected)}; "
+        f"kernel groups={len(kernel_matrix)}, uboot={len(uboot_matrix)}, packages={len(package_matrix)}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except BspError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        raise SystemExit(2)

@@ -1,0 +1,40 @@
+board = "e20c"
+board_vendor = "radxa"
+board_model = "Radxa E20C"
+# 暂无实物机器，暂不参与日常构建（testing = 仅手动）
+status = "testing"
+maintainer = ["allenmagic"]
+introduced = 2024
+
+soc_vendor = "rockchip"
+soc = "rk3528"
+kernel_series = "7.3"
+
+# 默认参与 push 自动构建的裁剪模式列表
+modes = ["minimal", "docker"]
+
+[uboot]
+# v2026.01 的 E20C DTB 缺 pcie/combphy，WAN 口不可用；需较新的 tag
+tag = "v2026.07"
+defconfig = "radxa-e20c-rk3528_defconfig"
+rkbin_tpl_glob = "rkbin/bin/rk35/rk3528_ddr_1056MHz_v*.bin"
+rkbin_bl31_glob = "rkbin/bin/rk35/rk3528_bl31_v*.elf"
+min_size_bytes = 8388608  # TODO: 按实测产物校准
+
+[kernel]
+dtb_target = "rockchip/rk3528-radxa-e20c.dtb"
+dtb_output_name = "rk3528-radxa-e20c.dtb"
+board_dts_overlays = []
+firmware_files = [
+  "rtl_nic/rtl8168h-2.fw",
+]
+
+[console]
+device = "ttyS0"
+baudrate = 1500000
+
+[image]
+partition_table = "gpt"
+bootloader_file = "bootloader/u-boot-rockchip.bin"
+bootloader_seek_sectors = 64
+first_part_start_mib = 16

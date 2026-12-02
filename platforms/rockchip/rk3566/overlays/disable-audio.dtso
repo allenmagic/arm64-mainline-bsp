@@ -1,0 +1,9 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+	/*
+	 * NanoPi R3S 没有音频硬件；保留空 overlay 以便 modes.toml 的
+	 * dts_overlays 解析保持一致。
+	 */
+};

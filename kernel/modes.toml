@@ -1,0 +1,70 @@
+# 裁剪模式：features 按“SoC → 厂商 → 公共”逐级解析；
+# dts_overlays 在 platforms/<soc_vendor>/<soc>/overlays/ 下查找，缺失则跳过。
+#
+# 若 kernel/profiles/<soc_vendor>/<soc>/<series>/<mode>/ 存在，构建从
+# allnoconfig 开始并合并该 profile，跳过本文件中的 features。
+
+[modes.minimal]
+description = "极简无头路由/网关：仅基础网络与转发栈，关闭显示/GPU/VPU/音频"
+features = [
+  "00-arch-only",
+  "strip-display",
+  "strip-gpu",
+  "strip-vpu",
+  "strip-audio",
+  "10-net-router",
+]
+dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
+
+[modes.docker]
+description = "无头路由 + 容器宿主机（Docker / Podman / containerd）"
+features = [
+  "00-arch-only",
+  "strip-display",
+  "strip-gpu",
+  "strip-vpu",
+  "strip-audio",
+  "10-net-router",
+  "20-container",
+]
+dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
+
+[modes.nas]
+description = "无头存储/轻量 NAS + 容器"
+features = [
+  "00-arch-only",
+  "strip-display",
+  "strip-gpu",
+  "strip-vpu",
+  "strip-audio",
+  "10-net-router",
+  "20-container",
+  "20-storage-nas",
+]
+dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
+
+[modes.media]
+description = "无头影音转码/硬件加速：关闭显示与音频，保留 GPU 与 VPU/RGA"
+features = [
+  "00-arch-only",
+  "strip-display",
+  "strip-audio",
+  "10-net-router",
+  "20-container",
+  "20-media-hwaccel",
+]
+dts_overlays = ["disable-display", "disable-audio"]
+
+[modes.full-desktop]
+# 占位模式：具体组件清单待后续评审，当前 features 仅作机制示意
+description = "占位模式：后续定义 full 模式的具体组件"
+features = [
+  "00-arch-only",
+  "10-net-router",
+  "20-container",
+  "20-storage-nas",
+  "20-media-hwaccel",
+  "30-full-desktop",
+]
+dts_overlays = []
+extra_firmware_files = []

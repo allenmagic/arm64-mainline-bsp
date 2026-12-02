@@ -1,0 +1,29 @@
+# build outputs
+/output/
+/cache/
+*.tar.zst
+*.tar.xz
+*.img
+*.img.gz
+*.dtb
+*.dtbo
+
+# kernel / u-boot build artifacts
+*.o
+*.cmd
+*.log
+.config
+.config.old
+
+# local overrides / secrets
+.env
+userpatches/
+
+# python
+__pycache__/
+*.pyc
+
+# editor / OS
+.DS_Store
+.idea/
+.vscode/

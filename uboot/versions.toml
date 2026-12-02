@@ -1,0 +1,9 @@
+# U-Boot 版本按板卡在 board.toml 的 [uboot].tag 中声明；
+# 这里只维护默认仓库与 rkbin 的精确 commit。
+
+[uboot]
+repo = "https://source.denx.de/u-boot/u-boot.git"
+
+[rkbin]
+repo = "https://github.com/rockchip-linux/rkbin.git"
+commit = "3e288fe814e059dd06833495f845cab04ac20a5c"

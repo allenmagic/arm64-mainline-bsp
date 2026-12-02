@@ -1,0 +1,145 @@
+name: build-bsp
+
+on:
+  push:
+    paths:
+      - "platforms/**"
+      - "kernel/**"
+      - "uboot/**"
+      - "scripts/**"
+      - ".github/workflows/build-bsp.yml"
+  workflow_dispatch:
+    inputs:
+      target_board:
+        description: "BOARD_ID，例如 friendlyelec-nanopi-r3s"
+        required: false
+        type: string
+      target_soc:
+        description: "SoC，例如 rk3566 / rk3528"
+        required: false
+        type: string
+      target_series:
+        description: "内核系列，例如 6.18 / 7.3"
+        required: false
+        type: string
+      target_mode:
+        description: "裁剪模式，例如 minimal / docker / media"
+        required: false
+        type: string
+      include_all:
+        description: "包含 testing/developing 板卡"
+        required: false
+        type: boolean
+        default: false
+      override_kernel_tag:
+        description: "覆盖内核 tag（TODO: build-kernel 中实现）"
+        required: false
+        type: string
+      override_uboot_tag:
+        description: "覆盖所选板卡的 U-Boot tag（TODO: build-uboot 中实现）"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-bsp-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: setup / validate
+    runs-on: ubuntu-24.04
+    outputs:
+      kernel_matrix: ${{ steps.matrix.outputs.kernel_matrix }}
+      uboot_matrix: ${{ steps.matrix.outputs.uboot_matrix }}
+      package_matrix: ${{ steps.matrix.outputs.package_matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate matrices
+        id: matrix
+        env:
+          TARGET_BOARD: ${{ inputs.target_board }}
+          TARGET_SOC: ${{ inputs.target_soc }}
+          TARGET_SERIES: ${{ inputs.target_series }}
+          TARGET_MODE: ${{ inputs.target_mode }}
+          INCLUDE_ALL: ${{ inputs.include_all }}
+        run: python3 scripts/gen-matrix.py
+
+  build-kernel:
+    name: kernel-${{ matrix.soc }}-${{ matrix.series }}-${{ matrix.mode }}
+    needs: setup
+    if: ${{ needs.setup.outputs.kernel_matrix != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.kernel_matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: TODO build kernel
+        run: |
+          echo "TODO: fetch ${{ matrix.kernel_repo }} @ ${{ matrix.kernel_tag }}"
+          echo "TODO: base: ${{ matrix.base }}"
+          echo "TODO: profile: ${{ join(matrix.profile_fragments, ', ') }}"
+          echo "TODO: append CONFIG_LOCALVERSION=\"${{ matrix.localversion }}\""
+          echo "TODO: merge 6-level config for ${{ matrix.soc_vendor }}/${{ matrix.soc }}"
+          echo "TODO: build DTBs: ${{ matrix.dtb_targets }}"
+          echo "TODO: apply overlays: ${{ matrix.overlays }}"
+          echo "TODO: upload artifact kernel-${{ matrix.soc_vendor }}-${{ matrix.soc }}-${{ matrix.series }}-${{ matrix.mode }}"
+
+  build-uboot:
+    name: uboot-${{ matrix.board_id }}
+    needs: setup
+    if: ${{ needs.setup.outputs.uboot_matrix != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.uboot_matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: TODO build U-Boot
+        run: |
+          echo "TODO: fetch U-Boot tag ${{ matrix.tag }}"
+          echo "TODO: apply uboot/fragments/common.cfg + ${{ matrix.board_id }}/uboot.cfg"
+          echo "TODO: defconfig=${{ matrix.defconfig }}"
+          echo "TODO: TPL=${{ matrix.rkbin_tpl_glob }} BL31=${{ matrix.rkbin_bl31_glob }}"
+          echo "TODO: verify u-boot-rockchip.bin >= ${{ matrix.min_size_bytes }} bytes"
+          echo "TODO: upload artifact uboot-${{ matrix.board_id }}"
+
+  package-bsp:
+    name: package-${{ matrix.board_id }}-${{ matrix.mode }}
+    needs: [setup, build-kernel, build-uboot]
+    if: ${{ needs.setup.outputs.package_matrix != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.package_matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: TODO package BSP
+        run: |
+          echo "TODO: download kernel group ${{ matrix.kernel_group }}"
+          echo "TODO: download U-Boot ${{ matrix.board_id }}"
+          echo "TODO: select DTB ${{ matrix.dtb_target }} -> ${{ matrix.dtb_output_name }}"
+          echo "TODO: write BOARD_META.env (status=${{ matrix.status }})"
+          echo "TODO: emit ${{ matrix.board_id }}-${{ matrix.mode }}-${{ matrix.kernel_tag }}.tar.zst"
