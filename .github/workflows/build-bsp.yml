@@ -156,7 +156,8 @@ jobs:
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="build-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+            # 同一天多次触发复用同一个 Release，资产用 gh release upload --clobber 覆盖
+            TAG="build-$(date -u +%Y%m%d)"
           fi
           echo "release tag: $TAG"
 
