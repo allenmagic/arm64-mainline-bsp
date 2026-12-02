@@ -1,0 +1,17 @@
+name: setup-build
+description: Install ARM64 kernel/U-Boot cross-build dependencies
+
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
+          python3 python3-dev python3-setuptools python3-pyelftools python3-pycryptodome \
+          swig perl pkg-config device-tree-compiler \
+          gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+          zstd xz-utils cpio rsync kmod dwarves file ca-certificates git \
+          uuid-dev libgnutls28-dev ccache jq curl

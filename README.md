@@ -91,6 +91,16 @@ output/friendlyelec-nanopi-r3s-minimal-6.18.66/
 output/friendlyelec-nanopi-r3s-minimal-6.18.66.tar.zst
 ```
 
+## CI
+
+`.github/workflows/build-bsp.yml`：
+
+- `push` / `workflow_dispatch` → `setup` → `build-board`（每板一个 job）
+- 每个 board job：U-Boot 编译 1 次，然后逐个 mode 构建内核、合成 DTB、打包 BSP
+- **不使用 Actions artifacts**；最终 `.tar.zst` 直接上传 GitHub Release
+- Release tag：tag push 用 tag；其他触发用 `build-YYYYMMDD-<run_number>`
+- 源码 / rkbin / ccache 分别使用 Actions cache
+
 ## 本地构建环境
 
 ```bash
@@ -117,5 +127,5 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
 - [ ] 为 nas/media 生成 profile
 - [ ] 实现 `scripts/merge-kconfig.sh` 的 6 级合并与 `=y` 升格保护
 - [ ] 把基础校验脚本和 `scripts/package-bsp.sh` 接入 CI
-- [ ] 打通 GitHub Actions 的 kernel/U-Boot 构建与 BSP 打包
+- [x] 打通 GitHub Actions 的 kernel/U-Boot 构建与 BSP Release assets 发布
 - [ ] E20C 接入（暂缓，等待实物）

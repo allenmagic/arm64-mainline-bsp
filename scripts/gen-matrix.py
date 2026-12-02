@@ -102,6 +102,7 @@ def resolve_mode(soc_vendor: str, soc: str, mode_name: str, modes: dict[str, Any
         "features": features,
         "overlays": overlays,
         "missing_overlays": missing,
+        "extra_firmware_files": list(mode.get("extra_firmware_files", [])),
     }
 
 
@@ -179,14 +180,17 @@ def validate_board(
             f"(letters/digits/hyphen), got {kernel_group!r}"
         )
 
+    resolved_board_overlays: list[str] = []
     for item in kernel.get("board_dts_overlays", []):
         candidates = [
             path.parent / item,
             path.parent / "overlays" / item,
             path.parent / "overlays" / f"{item}.dtso",
         ]
-        if not any(candidate.is_file() for candidate in candidates):
+        found = next((candidate for candidate in candidates if candidate.is_file()), None)
+        if found is None:
             raise BspError(f"{where}: board overlay not found: {item}")
+        resolved_board_overlays.append(rel(found))
 
     for item in kernel.get("firmware_files", []):
         if not isinstance(item, str):
@@ -225,6 +229,7 @@ def validate_board(
         "console": console,
         "image": image,
         "resolved_modes": resolved_modes,
+        "resolved_board_overlays": resolved_board_overlays,
         "path": str(path.parent.relative_to(ROOT)),
     }
 
@@ -250,6 +255,13 @@ def main() -> int:
 
     versions = load_toml(ROOT / "kernel" / "versions.toml")
     modes = load_toml(ROOT / "kernel" / "modes.toml")
+    uboot_versions = load_toml(ROOT / "uboot" / "versions.toml")
+
+    override_kernel_tag = os.environ.get("OVERRIDE_KERNEL_TAG", "").strip()
+    if override_kernel_tag:
+        for series_meta in versions.get("series", {}).values():
+            series_meta["tag"] = override_kernel_tag
+    override_uboot_tag = os.environ.get("OVERRIDE_UBOOT_TAG", "").strip()
 
     if args.target_series and args.target_series not in versions.get("series", {}):
         raise BspError(f"unknown target series: {args.target_series}")
@@ -303,10 +315,14 @@ def main() -> int:
             "board_vendor": board["board_vendor"],
             "soc_vendor": sv,
             "soc": soc,
-            "tag": board["uboot"]["tag"],
+            "tag": override_uboot_tag or board["uboot"]["tag"],
+            "repo": board["uboot"].get("repo", uboot_versions["uboot"]["repo"]),
             "defconfig": board["uboot"]["defconfig"],
+            "uboot_cfg": f"{board['path']}/uboot.cfg",
             "rkbin_tpl_glob": board["uboot"].get("rkbin_tpl_glob", ""),
             "rkbin_bl31_glob": board["uboot"].get("rkbin_bl31_glob", ""),
+            "rkbin_repo": uboot_versions["rkbin"]["repo"],
+            "rkbin_commit": uboot_versions["rkbin"]["commit"],
             "min_size_bytes": board["uboot"]["min_size_bytes"],
         }
 
@@ -330,6 +346,7 @@ def main() -> int:
                     "series": series,
                     "mode": mode_name,
                     "kernel_group": board["kernel_group"],
+                    "kernel_group_id": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
                     "localversion": f"-{board['kernel_group']}-{mode_name}",
                     "kernel_tag": kernel_version["tag"],
                     "kernel_repo": kernel_version["repo"],
@@ -362,9 +379,20 @@ def main() -> int:
                 "kernel_group": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
                 "kernel_localversion": f"-{board['kernel_group']}-{mode_name}",
                 "kernel_tag": kernel_version["tag"],
-                "uboot_tag": board["uboot"]["tag"],
+                "kernel_version": kernel_version["tag"].lstrip("v"),
+                "kernel_release": (
+                    f"{kernel_version['tag'].lstrip('v')}-{board['kernel_group']}-{mode_name}"
+                ),
+                "uboot_tag": override_uboot_tag or board["uboot"]["tag"],
+                "board_dir": board["path"],
                 "dtb_target": board["kernel"]["dtb_target"],
                 "dtb_output_name": board["kernel"]["dtb_output_name"],
+                "mode_overlays": resolved["overlays"],
+                "board_overlays": board["resolved_board_overlays"],
+                "firmware_files": sorted(
+                    set(board["kernel"].get("firmware_files", []))
+                    | set(resolved.get("extra_firmware_files", []))
+                ),
                 "console_device": board["console"]["device"],
                 "console_baudrate": board["console"]["baudrate"],
                 "partition_table": board["image"].get("partition_table", "gpt"),
@@ -403,8 +431,14 @@ def main() -> int:
                     "series": board["kernel_series"],
                     "status": board["status"],
                     "modes": board["modes"],
+                    "build_modes": build_modes(board),
+                    "kernel_tag": versions["series"][board["kernel_series"]]["tag"],
+                    "kernel_repo": versions["series"][board["kernel_series"]]["repo"],
+                    "uboot_tag": override_uboot_tag or board["uboot"]["tag"],
+                    "uboot_repo": board["uboot"].get("repo", uboot_versions["uboot"]["repo"]),
+                    "rkbin_commit": uboot_versions["rkbin"]["commit"],
                 }
-                for board in validated
+                for board in selected
             ],
             key=lambda item: item["board_id"],
         ),
@@ -417,8 +451,14 @@ def main() -> int:
         print(json.dumps(result, indent=2))
 
     if github_output := os.environ.get("GITHUB_OUTPUT"):
+        # 矩阵里只放标量，避免 actions 对嵌套数组的处理差异。
+        board_jobs = [
+            {k: v for k, v in board.items() if k not in ("modes", "build_modes")}
+            for board in result["boards"]
+        ]
         with open(github_output, "a", encoding="utf-8") as fh:
             for key, value in (
+                ("board_matrix", board_jobs),
                 ("kernel_matrix", kernel_matrix),
                 ("uboot_matrix", uboot_matrix),
                 ("package_matrix", package_matrix),

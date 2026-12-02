@@ -28,31 +28,25 @@
 platforms/*/*/boards/*/*/board.toml + kernel/versions.toml + kernel/modes.toml + uboot/versions.toml
                                          │
                                          ▼
-                                   [Job 0: setup]
-       (python3 scripts/gen-matrix.py：校验配置，生成 U-Boot / Kernel / Package 矩阵)
+                                   [setup]
+       (python3 scripts/gen-matrix.py：校验配置，生成 board_matrix)
                                          │
-             ┌───────────────────────────┴───────────────────────────┐
-             ▼                                                       ▼
-[Job 1: build-kernel (按 SoC + Series + Mode 并行)]   [Job 2: build-uboot (按 Board 并行)]
-  ├─ (rockchip, rk3566, 6.18, minimal)                 ├─ friendlyelec-nanopi-r3s (v2026.01) ──► u-boot-rockchip.bin
-  ├─ (rockchip, rk3566, 6.18, docker)                  ├─ radxa-e20c (v2026.07) ──► u-boot-rockchip.bin
-  ├─ (rockchip, rk3566, 6.18, media)                   └─ <future...>──► u-boot-rockchip.bin
-  └─ (rockchip, rk3528, 7.3,  docker)                     (U-Boot 不随 mode 重复编译)
-      • 按 6 级顺序合并特性/SoC/Board/系列配置
-      • DTC_FLAGS="-@" 编译主线基础 .dtb
-      • 编译期 fdtoverlay 静态合成模式 + 板级 .dtso
-      • 打包共享 Image / modules / 最终 .dtb / 固件
-             │                                                       │
-             └───────────────────────────┬───────────────────────────┘
                                          ▼
-                   [Job 3: package-bsp (按 Board + Mode 并行封装)]
-                     ├─ (friendlyelec-nanopi-r3s, minimal) ──► friendlyelec-nanopi-r3s-minimal-<kver>.tar.zst
-                     ├─ (friendlyelec-nanopi-r3s, docker)  ──► friendlyelec-nanopi-r3s-docker-<kver>.tar.zst
-                     ├─ (friendlyelec-nanopi-r3s, media)   ──► friendlyelec-nanopi-r3s-media-<kver>.tar.zst
-                     └─ (radxa-e20c, docker)               ──► radxa-e20c-docker-<kver>.tar.zst
+                   [build-board（按 Board 并行，一个板卡一个 job）]
+                     ├─ 编译 U-Boot 1 次（v2026.01 / v2026.07...）
+                     └─ for mode in board.build_modes:
+                          • (soc_vendor, soc, series, mode, kernel_group) 6 级配置合并
+                          • allnoconfig + profile（或 defconfig + features）
+                          • DTC_FLAGS="-@" + fdtoverlay 静态合成 DTB
+                          • 打包 BSP
+                          • 直接上传 GitHub Release asset:
+                            <board_id>-<mode>-<kver>.tar.zst
+                                         │
+                                         ▼
+                              GitHub Release（不使用 actions artifacts）
 ```
 
-> `build-kernel` 的实际分组键是 `(soc_vendor, soc, series, mode, kernel_group)`；图中省略了末项。`kernel_group` 默认等于 `BOARD_ID`。
+> `build-board` 内部的内核分组键是 `(soc_vendor, soc, series, mode, kernel_group)`；`kernel_group` 默认等于 `BOARD_ID`。为了不依赖 Actions artifact 传递中间产物，同一板卡的不同 mode 在同一个 job 内构建，U-Boot 只编译一次；不同板卡之间不共享内核中间产物。
 
 ### 2.2 层级模型与仓库目录结构规范
 
@@ -547,16 +541,24 @@ FIRST_PART_START_MIB="16"
 
 > 注：Radxa 官方文档对 E20C LAN PHY 的表述（RTL8211F）与主线 `rk3528-radxa-e20c.dts`（YT8531C）存在冲突。以上游 DTS 为准，并在实物上核对 PHY 丝印；为兼容硬件版本，`kernel.cfg` 可同时保留 RTL8211F 与 MOTORCOMM_PHY 驱动。
 
-## 5. CI/CD 流水线与防矩阵爆炸策略
+## 5. CI/CD 流水线与产物发布
 
 1. **触发方式与按需定向构建**：
    * **日常构建 (`push`)**：当 `platforms/**`、`kernel/**`、`uboot/**`、`scripts/**` 或工作流文件变更时自动触发；仅构建 `status` 为 `supported` 的板卡，且只构建其在 `board.toml` 中声明的默认 `modes` 列表；`testing`/`developing` 仅手动触发。
-   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`（按 `BOARD_ID` 单板构建）、`target_soc`（按 SoC 构建）、`target_series`（按内核系列构建）、`target_mode`（定向构建指定模式，如临时构建 `media` 或后续定义的 `full` 模式）、`override_kernel_tag`、`override_uboot_tag`（覆盖所选板卡的 `uboot.tag`；未指定 `target_board` 时作用于本次矩阵内全部板卡）。
-2. **`ccache` 分层回退复用**：
-   * `build-kernel` 的缓存键设为 `ccache-${soc_vendor}-${soc}-${series}-${mode}-${kernel_group}-${tag}-${hash}`，其中 `hash` 覆盖 profile/features/SoC/Board/Series 片段内容与 localversion；同时配置 `restore-keys` 逐级回退至 `ccache-${soc_vendor}-${soc}-${series}-${mode}-${kernel_group}-`、`ccache-${soc_vendor}-${soc}-${series}-${mode}-` 与 `ccache-${soc_vendor}-${soc}-${series}-`，使新增或变更模式时可最大程度复用同 SoC、同内核系列的目标文件缓存。
-3. **产物隔离与容错策略**：
-   * 内核中间产物按 `kernel-${soc_vendor}-${soc}-${series}-${mode}-${kernel_group}` 隔离上传，U-Boot 中间产物按 `uboot-${board_id}` 隔离上传。
-   * 所有矩阵作业均设置 `fail-fast: false`，确保单一组合失败不影响其余产物生成。
+   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_series`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
+2. **作业结构**：
+   * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`。
+   * `build-board`（按 Board 并行，一个板卡一个 job）：
+     1. 编译 U-Boot **1 次**；
+     2. 对该板卡的每个 `mode`：6 级配置合并 → `check-config.sh` → `Image/modules/DTB` → `fdtoverlay` → 固件 → `package-bsp.sh` → `verify-bsp.sh`；
+     3. 直接上传 GitHub Release asset。
+   * **不使用 `actions/upload-artifact` / `download-artifact`**，最终 BSP tar 就是 Release asset；避免 artifact 存储配额导致 CI 失败。
+   * Release tag：tag push 使用 tag 本身；其他触发使用 `build-YYYYMMDD-<run_number>`。多个 board job 并发创建时采用“view/create 失败也继续 upload”的容错方式。
+3. **缓存与容错**：
+   * 源码缓存：`linux-src-<tag>`、`uboot-src-<tag>`、`rkbin-<commit>`。
+   * ccache：`ccache-board-<board_id>-<kernel_tag>-<uboot_tag>-<hash>`，`hash` 覆盖 `kernel/**`、`platforms/**`、`uboot/**`。
+   * 所有矩阵作业 `fail-fast: false`；单个板卡失败不影响其他板卡发布。
+   * **取舍**：因为不通过 artifact 传递中间产物，同一板卡的不同 mode 在同一个 job 内构建，U-Boot 只编译一次；不同板卡之间不共享内核构建产物。
 
 ## 6. 未来扩展性设计
 

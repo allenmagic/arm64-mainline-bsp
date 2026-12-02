@@ -7,7 +7,7 @@ on:
       - "kernel/**"
       - "uboot/**"
       - "scripts/**"
-      - ".github/workflows/build-bsp.yml"
+      - ".github/**"
   workflow_dispatch:
     inputs:
       target_board:
@@ -32,11 +32,11 @@ on:
         type: boolean
         default: false
       override_kernel_tag:
-        description: "覆盖内核 tag（TODO: build-kernel 中实现）"
+        description: "覆盖内核 tag"
         required: false
         type: string
       override_uboot_tag:
-        description: "覆盖所选板卡的 U-Boot tag（TODO: build-uboot 中实现）"
+        description: "覆盖 U-Boot tag"
         required: false
         type: string
 
@@ -52,19 +52,13 @@ jobs:
     name: setup / validate
     runs-on: ubuntu-24.04
     outputs:
-      kernel_matrix: ${{ steps.matrix.outputs.kernel_matrix }}
-      uboot_matrix: ${{ steps.matrix.outputs.uboot_matrix }}
-      package_matrix: ${{ steps.matrix.outputs.package_matrix }}
+      board_matrix: ${{ steps.matrix.outputs.board_matrix }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-
-      - name: Generate matrices
+      - name: Generate board matrix
         id: matrix
         env:
           TARGET_BOARD: ${{ inputs.target_board }}
@@ -72,74 +66,171 @@ jobs:
           TARGET_SERIES: ${{ inputs.target_series }}
           TARGET_MODE: ${{ inputs.target_mode }}
           INCLUDE_ALL: ${{ inputs.include_all }}
+          OVERRIDE_KERNEL_TAG: ${{ inputs.override_kernel_tag }}
+          OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
         run: python3 scripts/gen-matrix.py
 
-  build-kernel:
-    name: kernel-${{ matrix.soc }}-${{ matrix.series }}-${{ matrix.mode }}
+  build-board:
+    name: board-${{ matrix.board_id }}
     needs: setup
-    if: ${{ needs.setup.outputs.kernel_matrix != '[]' }}
+    if: ${{ needs.setup.outputs.board_matrix != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 180
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.setup.outputs.kernel_matrix) }}
+        include: ${{ fromJSON(needs.setup.outputs.board_matrix) }}
+    env:
+      ARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CC: ccache aarch64-linux-gnu-gcc
+      BOARD_ID: ${{ matrix.board_id }}
+      TARGET_BOARD: ${{ matrix.board_id }}
+      TARGET_MODE: ${{ inputs.target_mode }}
+      OVERRIDE_KERNEL_TAG: ${{ inputs.override_kernel_tag }}
+      OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: TODO build kernel
+      - uses: ./.github/actions/setup-build
+
+      - name: Restore kernel source cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/linux-${{ matrix.kernel_tag }}
+          key: linux-src-${{ matrix.kernel_tag }}
+
+      - name: Restore U-Boot source cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/u-boot-${{ matrix.uboot_tag }}
+          key: uboot-src-${{ matrix.uboot_tag }}
+
+      - name: Restore rkbin cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/rkbin-${{ matrix.rkbin_commit }}
+          key: rkbin-${{ matrix.rkbin_commit }}
+
+      - name: Restore ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-board-${{ matrix.board_id }}-${{ matrix.kernel_tag }}-${{ matrix.uboot_tag }}-${{ hashFiles('kernel/**', 'platforms/**', 'uboot/**') }}
+          restore-keys: |
+            ccache-board-${{ matrix.board_id }}-${{ matrix.kernel_tag }}-
+            ccache-board-${{ matrix.board_id }}-
+
+      - name: Generate board-local matrix
         run: |
-          echo "TODO: fetch ${{ matrix.kernel_repo }} @ ${{ matrix.kernel_tag }}"
-          echo "TODO: base: ${{ matrix.base }}"
-          echo "TODO: profile: ${{ join(matrix.profile_fragments, ', ') }}"
-          echo "TODO: append CONFIG_LOCALVERSION=\"${{ matrix.localversion }}\""
-          echo "TODO: merge 6-level config for ${{ matrix.soc_vendor }}/${{ matrix.soc }}"
-          echo "TODO: build DTBs: ${{ matrix.dtb_targets }}"
-          echo "TODO: apply overlays: ${{ matrix.overlays }}"
-          echo "TODO: upload artifact kernel-${{ matrix.soc_vendor }}-${{ matrix.soc }}-${{ matrix.series }}-${{ matrix.mode }}"
+          python3 scripts/gen-matrix.py > "$RUNNER_TEMP/matrix.json"
 
-  build-uboot:
-    name: uboot-${{ matrix.board_id }}
-    needs: setup
-    if: ${{ needs.setup.outputs.uboot_matrix != '[]' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.setup.outputs.uboot_matrix) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: TODO build U-Boot
+      - name: Build U-Boot
         run: |
-          echo "TODO: fetch U-Boot tag ${{ matrix.tag }}"
-          echo "TODO: apply uboot/fragments/common.cfg + ${{ matrix.board_id }}/uboot.cfg"
-          echo "TODO: defconfig=${{ matrix.defconfig }}"
-          echo "TODO: TPL=${{ matrix.rkbin_tpl_glob }} BL31=${{ matrix.rkbin_bl31_glob }}"
-          echo "TODO: verify u-boot-rockchip.bin >= ${{ matrix.min_size_bytes }} bytes"
-          echo "TODO: upload artifact uboot-${{ matrix.board_id }}"
+          set -euo pipefail
+          UBOOT_JSON="$(jq -c '.uboot[0]' "$RUNNER_TEMP/matrix.json")"
+          export UBOOT_REPO="$(jq -r '.repo' <<< "$UBOOT_JSON")"
+          export UBOOT_TAG="$(jq -r '.tag' <<< "$UBOOT_JSON")"
+          export UBOOT_DEFCONFIG="$(jq -r '.defconfig' <<< "$UBOOT_JSON")"
+          export UBOOT_CFG="$(jq -r '.uboot_cfg' <<< "$UBOOT_JSON")"
+          export RKBIN_REPO="$(jq -r '.rkbin_repo' <<< "$UBOOT_JSON")"
+          export RKBIN_COMMIT="$(jq -r '.rkbin_commit' <<< "$UBOOT_JSON")"
+          export RKBIN_TPL_GLOB="$(jq -r '.rkbin_tpl_glob' <<< "$UBOOT_JSON")"
+          export RKBIN_BL31_GLOB="$(jq -r '.rkbin_bl31_glob' <<< "$UBOOT_JSON")"
+          export MIN_SIZE_BYTES="$(jq -r '.min_size_bytes' <<< "$UBOOT_JSON")"
+          export UBOOT_SRC="$RUNNER_TEMP/u-boot-$UBOOT_TAG"
+          export RKBIN_SRC="$RUNNER_TEMP/rkbin-$RKBIN_COMMIT"
+          export STAGE="$RUNNER_TEMP/uboot-stage"
+          export WORK="$RUNNER_TEMP/uboot-work"
+          bash scripts/build-uboot.sh
 
-  package-bsp:
-    name: package-${{ matrix.board_id }}-${{ matrix.mode }}
-    needs: [setup, build-kernel, build-uboot]
-    if: ${{ needs.setup.outputs.package_matrix != '[]' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.setup.outputs.package_matrix) }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: TODO package BSP
+      - name: Build and release each mode
         run: |
-          echo "TODO: download kernel group ${{ matrix.kernel_group }}"
-          echo "TODO: download U-Boot ${{ matrix.board_id }}"
-          echo "TODO: select DTB ${{ matrix.dtb_target }} -> ${{ matrix.dtb_output_name }}"
-          echo "TODO: write BOARD_META.env (status=${{ matrix.status }})"
-          echo "TODO: emit ${{ matrix.board_id }}-${{ matrix.mode }}-${{ matrix.kernel_tag }}.tar.zst"
+          set -euo pipefail
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="build-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          fi
+          echo "release tag: $TAG"
+
+          mapfile -t MODES < <(jq -r '.boards[0].build_modes[]' "$RUNNER_TEMP/matrix.json")
+          for MODE in "${MODES[@]}"; do
+            echo "::group::board=$BOARD_ID mode=$MODE"
+            PKG="$(jq -c --arg b "$BOARD_ID" --arg m "$MODE" \
+              '.package[] | select(.board_id==$b and .mode==$m)' "$RUNNER_TEMP/matrix.json")"
+            KGID="$(jq -r '.kernel_group' <<< "$PKG")"
+            KG="$(jq -c --arg id "$KGID" \
+              '.kernel[] | select(.kernel_group_id==$id)' "$RUNNER_TEMP/matrix.json")"
+            [ -n "$KG" ] && [ "$KG" != "null" ] || { echo "kernel group not found: $KGID" >&2; exit 1; }
+
+            export KERNEL_REPO="$(jq -r '.kernel_repo' <<< "$KG")"
+            export KERNEL_TAG="$(jq -r '.kernel_tag' <<< "$KG")"
+            export KERNEL_SERIES="$(jq -r '.series' <<< "$KG")"
+            export SOC_VENDOR="$(jq -r '.soc_vendor' <<< "$KG")"
+            export KERNEL_SRC="$RUNNER_TEMP/linux-$KERNEL_TAG"
+            export BASE="$(jq -r '.base' <<< "$KG")"
+            export MODE
+            export KERNEL_LOCALVERSION="$(jq -r '.localversion' <<< "$KG")"
+            export SOC_CFG="$(jq -r '.soc_cfg' <<< "$KG")"
+            export SERIES_EXTRA="$(jq -r '.series_extra' <<< "$KG")"
+            export PROFILE_FRAGMENTS="$(jq -r '.profile_fragments[]' <<< "$KG")"
+            export FEATURES="$(jq -r '.features[]' <<< "$KG")"
+            export BOARD_CFGS="$(jq -r '.board_cfgs[]' <<< "$KG")"
+            export DTB_TARGETS="$(jq -r '.dtb_targets[]' <<< "$KG")"
+            export STAGE="$RUNNER_TEMP/kernel-stage-$MODE"
+            export WORK="$RUNNER_TEMP/kernel-work-$MODE"
+            bash scripts/build-kernel.sh
+
+            DTB_TARGET="$(jq -r '.dtb_target' <<< "$PKG")"
+            BASE_DTB="$STAGE/dtbs/$DTB_TARGET"
+            args=()
+            while IFS= read -r overlay; do
+              [ -n "$overlay" ] && args+=(--overlay "$overlay")
+            done < <(jq -r '.mode_overlays[]' <<< "$PKG")
+            while IFS= read -r overlay; do
+              [ -n "$overlay" ] && args+=(--overlay "$overlay")
+            done < <(jq -r '.board_overlays[]' <<< "$PKG")
+            scripts/apply-dtso.sh \
+              --base "$BASE_DTB" \
+              --output "$RUNNER_TEMP/final-$MODE.dtb" \
+              "${args[@]}"
+
+            fw_args=()
+            while IFS= read -r fw; do
+              [ -n "$fw" ] || continue
+              mkdir -p "firmware/$(dirname "$fw")"
+              curl -fsSL --retry 3 -o "firmware/$fw" \
+                "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/$fw"
+              fw_args+=(--firmware "firmware/$fw:$fw")
+            done < <(jq -r '.firmware_files[]' <<< "$PKG")
+
+            OUT_NAME="${BOARD_ID}-${MODE}-$(jq -r '.kernel_version' <<< "$PKG")"
+            scripts/package-bsp.sh \
+              --board-dir "$(jq -r '.board_dir' <<< "$PKG")" \
+              --kernel-build "$STAGE/kernel-build" \
+              --uboot-bin "$RUNNER_TEMP/uboot-stage/u-boot-rockchip.bin" \
+              --dtb "$RUNNER_TEMP/final-$MODE.dtb" \
+              --mode "$MODE" \
+              --modules-dir "$STAGE/rootfs" \
+              "${fw_args[@]}" \
+              --output "output/$OUT_NAME" \
+              --tar
+            scripts/verify-bsp.sh --bsp "output/$OUT_NAME.tar.zst"
+
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" \
+                --title "$TAG" \
+                --notes "ARM64 mainline BSP build ${GITHUB_SHA}" || true
+            fi
+            gh release upload "$TAG" "output/$OUT_NAME.tar.zst" --clobber
+
+            rm -rf "$STAGE" "$WORK" "output/$OUT_NAME" "output/$OUT_NAME.tar.zst"
+            echo "::endgroup::"
+          done

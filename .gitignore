@@ -1,6 +1,8 @@
 # build outputs
 /output/
 /cache/
+/.ccache/
+/firmware/
 *.tar.zst
 *.tar.xz
 *.img

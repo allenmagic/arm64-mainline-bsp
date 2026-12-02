@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pyelftools python3-pycryptodome swig perl pkg-config \
     device-tree-compiler \
     gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-    zstd xz-utils cpio rsync kmod dwarves file ca-certificates \
+    zstd xz-utils cpio rsync kmod dwarves file ca-certificates git ccache jq curl \
     uuid-dev libgnutls28-dev \
  && rm -rf /var/lib/apt/lists/*
 
