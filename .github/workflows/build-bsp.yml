@@ -1,13 +1,7 @@
 name: build-bsp
 
 on:
-  push:
-    paths:
-      - "platforms/**"
-      - "kernel/**"
-      - "uboot/**"
-      - "scripts/**"
-      - ".github/**"
+  # 仅手动触发（workflow_dispatch）；不随 push 自动构建
   workflow_dispatch:
     inputs:
       target_board:
