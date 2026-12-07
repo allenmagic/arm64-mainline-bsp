@@ -1,9 +1,9 @@
 # 各内核系列的单一版本真源。
 # Series 只写 MAJOR.MINOR；tag 锁定精确版本，repo 指向上游源码树。
 
-[series."6.18"]
+[series."7.3"]
 track = "lts"
-tag = "v6.18.67"
+tag = "v7.3.8"
 repo = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
 
 [series."7.3"]
