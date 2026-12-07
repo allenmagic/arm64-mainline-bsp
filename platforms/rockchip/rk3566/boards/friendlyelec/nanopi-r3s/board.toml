@@ -7,7 +7,7 @@ introduced = 2024
 
 soc_vendor = "rockchip"
 soc = "rk3566"
-kernel_series = "7.3"
+kernel_series = "6.18"
 
 # 默认参与 push 自动构建的裁剪模式列表
 modes = ["minimal", "docker"]
