@@ -5,3 +5,9 @@
 track = "lts"
 tag = "v6.18.67"
 repo = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+
+
+[series."7.3"]
+track = "stable"
+tag = "v7.3.8"
+repo = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
