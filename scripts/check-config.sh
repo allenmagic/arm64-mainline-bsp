@@ -36,6 +36,15 @@ has_symbol() {
     grep -qE "^${symbol}=(y|m)$" "$CONFIG"
 }
 
+require_value() {
+    local symbol="$1"
+    local value="$2"
+    if ! grep -qE "^${symbol}=${value}$" "$CONFIG"; then
+        fail "值不符合预期: ${symbol}=${value}"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
 require_symbols() {
     local symbol
     for symbol in "$@"; do
@@ -54,6 +63,41 @@ forbid_symbols() {
             FAILURES=$((FAILURES + 1))
         fi
     done
+}
+
+# minimal / minimal-systemd 共用的裁剪与关键项断言。
+minimal_common_asserts() {
+    # 本次裁剪项：必须保持关闭，防止 Kconfig 默认值或依赖把它们带回来。
+    forbid_symbols \
+        CONFIG_HWMON \
+        CONFIG_GPIO_GENERIC_PLATFORM \
+        CONFIG_HOTPLUG_CPU \
+        CONFIG_ARM64_ERRATUM_843419 \
+        CONFIG_ARM64_ERRATUM_2051678 \
+        CONFIG_ARM64_ERRATUM_2077057 \
+        CONFIG_ARM64_ERRATUM_2441009 \
+        CONFIG_ARM64_ERRATUM_2658417
+
+    # 数值项
+    require_value CONFIG_NR_CPUS 4
+    require_value CONFIG_LOG_BUF_SHIFT 15
+    require_value CONFIG_SERIAL_8250_NR_UARTS 4
+    require_value CONFIG_SERIAL_8250_RUNTIME_UARTS 4
+
+    # 必须保留的 RK3566/R3S 关键项。
+    require_symbols \
+        CONFIG_ARM64_ERRATUM_1530923 \
+        CONFIG_ROCKCHIP_ERRATUM_3568002 \
+        CONFIG_ARM_SCMI_PROTOCOL \
+        CONFIG_ARM_SCMI_TRANSPORT_SMC \
+        CONFIG_COMMON_CLK_SCMI \
+        CONFIG_PHY_ROCKCHIP_NANENG_COMBO_PHY \
+        CONFIG_REGULATOR_FIXED_VOLTAGE \
+        CONFIG_GPIO_ROCKCHIP \
+        CONFIG_PINCTRL_ROCKCHIP \
+        CONFIG_STMMAC_ETH \
+        CONFIG_MODULES
+    require_value CONFIG_R8169 m
 }
 
 # 路由器红线（骨架，后续扩充）
@@ -86,6 +130,7 @@ case "$MODE" in
             CONFIG_NAMESPACES \
             CONFIG_NET_NS \
             CONFIG_UTS_NS
+        minimal_common_asserts
         ;;
     minimal-systemd)
         require_symbols \
@@ -93,6 +138,7 @@ case "$MODE" in
             CONFIG_NAMESPACES \
             CONFIG_NET_NS \
             CONFIG_UTS_NS
+        minimal_common_asserts
         ;;
     docker|nas)
         require_symbols \
