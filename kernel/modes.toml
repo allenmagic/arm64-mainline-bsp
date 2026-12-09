@@ -3,9 +3,17 @@
 #
 # 若 kernel/profiles/<soc_vendor>/<soc>/<series>/<mode>/ 存在，构建从
 # allnoconfig 开始并合并该 profile，跳过本文件中的 features。
+#
+# mode 可以设置 profile = "<other-mode>" 复用另一个 mode 的 profile；此时
+# extra_features 中列出的 feature 片段会在该 profile 之后合并，用于叠加
+# systemd 兼容项等（见 minimal-systemd）。
+#
+# variants 声明一个 mode 在 CI 中实际要构建的产物集合。选择 minimal 时
+# 会同时构建 standard minimal 和 minimal-systemd 两个内核。
 
 [modes.minimal]
-description = "极简无头路由/网关：仅基础网络与转发栈，关闭显示/GPU/VPU/音频"
+description = "极简无头路由/网关（非 systemd：OpenRC/runit 等）：仅基础网络与转发栈"
+variants = ["minimal", "minimal-systemd"]
 features = [
   "00-arch-only",
   "strip-display",
@@ -14,6 +22,12 @@ features = [
   "strip-audio",
   "10-net-router",
 ]
+dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
+
+[modes.minimal-systemd]
+description = "极简无头路由/网关 + systemd 发行版兼容（Debian/Ubuntu 等）"
+profile = "minimal"
+extra_features = ["40-systemd"]
 dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
 
 [modes.docker]

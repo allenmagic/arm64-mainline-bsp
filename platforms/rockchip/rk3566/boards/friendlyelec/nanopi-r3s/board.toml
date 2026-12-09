@@ -9,7 +9,8 @@ soc_vendor = "rockchip"
 soc = "rk3566"
 kernel_series = "6.18"
 
-# 默认参与 push 自动构建的裁剪模式列表
+# 默认参与 push 自动构建的裁剪模式列表。
+# minimal 通过 modes.toml 的 variants 自动展开为 minimal + minimal-systemd。
 modes = ["minimal", "docker"]
 
 [uboot]

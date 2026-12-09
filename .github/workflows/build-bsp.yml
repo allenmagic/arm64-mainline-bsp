@@ -17,7 +17,7 @@ on:
         required: false
         type: string
       target_mode:
-        description: "裁剪模式，例如 minimal / docker / media"
+        description: "裁剪模式，例如 minimal（构建 minimal + minimal-systemd）/ docker / media"
         required: false
         type: string
       include_all:
@@ -177,6 +177,7 @@ jobs:
             export SERIES_EXTRA="$(jq -r '.series_extra' <<< "$KG")"
             export PROFILE_FRAGMENTS="$(jq -r '.profile_fragments[]' <<< "$KG")"
             export FEATURES="$(jq -r '.features[]' <<< "$KG")"
+            export EXTRA_FEATURES="$(jq -r '.extra_features[]' <<< "$KG")"
             export BOARD_CFGS="$(jq -r '.board_cfgs[]' <<< "$KG")"
             export DTB_TARGETS="$(jq -r '.dtb_targets[]' <<< "$KG")"
             export STAGE="$RUNNER_TEMP/kernel-stage-$MODE"

@@ -88,7 +88,16 @@ def resolve_mode(soc_vendor: str, soc: str, mode_name: str, modes: dict[str, Any
     if mode is None:
         raise BspError(f"mode '{mode_name}' is not defined in kernel/modes.toml")
 
+    profile = mode.get("profile")
+    if profile is not None and not isinstance(profile, str):
+        raise BspError(f"mode '{mode_name}': profile must be a string")
+
+    extra_items = mode.get("extra_features", [])
+    if not isinstance(extra_items, list) or not all(isinstance(x, str) for x in extra_items):
+        raise BspError(f"mode '{mode_name}': extra_features must be an array of strings")
+
     features = [rel(resolve_feature(soc_vendor, soc, item)) for item in mode.get("features", [])]
+    extra_features = [rel(resolve_feature(soc_vendor, soc, item)) for item in extra_items]
     overlays: list[str] = []
     missing: list[str] = []
     for item in mode.get("dts_overlays", []):
@@ -100,10 +109,32 @@ def resolve_mode(soc_vendor: str, soc: str, mode_name: str, modes: dict[str, Any
 
     return {
         "features": features,
+        "extra_features": extra_features,
         "overlays": overlays,
         "missing_overlays": missing,
         "extra_firmware_files": list(mode.get("extra_firmware_files", [])),
     }
+
+
+def validate_modes(modes: dict[str, Any]) -> None:
+    defined = modes.get("modes", {})
+    for name, mode in defined.items():
+        variants = mode.get("variants")
+        if variants is None:
+            continue
+        if (
+            not isinstance(variants, list)
+            or not variants
+            or not all(isinstance(item, str) for item in variants)
+        ):
+            raise BspError(
+                f"mode '{name}': variants must be a non-empty array of strings"
+            )
+        for item in variants:
+            if item not in defined:
+                raise BspError(
+                    f"mode '{name}': variant '{item}' is not defined in kernel/modes.toml"
+                )
 
 
 def board_rel_parts(path: Path) -> tuple[str, str, str, str]:
@@ -256,6 +287,7 @@ def main() -> int:
     versions = load_toml(ROOT / "kernel" / "versions.toml")
     modes = load_toml(ROOT / "kernel" / "modes.toml")
     uboot_versions = load_toml(ROOT / "uboot" / "versions.toml")
+    validate_modes(modes)
 
     override_kernel_tag = os.environ.get("OVERRIDE_KERNEL_TAG", "").strip()
     if override_kernel_tag:
@@ -297,10 +329,18 @@ def main() -> int:
             continue
         selected.append(board)
 
+    def expand_variants(mode_name: str) -> list[str]:
+        return list(modes["modes"][mode_name].get("variants", [mode_name]))
+
     def build_modes(board: dict[str, Any]) -> list[str]:
         if args.target_mode:
-            return [args.target_mode]
-        return list(board["modes"])
+            return expand_variants(args.target_mode)
+        result: list[str] = []
+        for mode_name in board["modes"]:
+            for variant in expand_variants(mode_name):
+                if variant not in result:
+                    result.append(variant)
+        return result
 
     kernel_groups: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     uboot_entries: dict[str, dict[str, Any]] = {}
@@ -332,12 +372,19 @@ def main() -> int:
                 resolved = resolve_mode(sv, soc, mode_name, modes)
 
             key = (sv, soc, series, mode_name, board["kernel_group"])
-            profile_dir = ROOT / "kernel" / "profiles" / sv / soc / series / mode_name
+            mode_meta = modes["modes"].get(mode_name, {})
+            profile_name = mode_meta.get("profile", mode_name)
+            profile_dir = ROOT / "kernel" / "profiles" / sv / soc / series / profile_name
             profile_fragments = (
                 [rel(path) for path in sorted(profile_dir.glob("*.cfg"))]
                 if profile_dir.is_dir()
                 else []
             )
+            if mode_meta.get("profile") and not profile_fragments:
+                raise BspError(
+                    f"mode '{mode_name}' references profile '{profile_name}', "
+                    f"but {rel(profile_dir)} has no *.cfg"
+                )
             group = kernel_groups.setdefault(
                 key,
                 {
@@ -355,6 +402,7 @@ def main() -> int:
                     "soc_cfg": f"platforms/{sv}/{soc}/kernel.cfg",
                     "series_extra": f"kernel/series/{series}/extra.cfg",
                     "features": [] if profile_fragments else resolved["features"],
+                    "extra_features": resolved["extra_features"],
                     "overlays": resolved["overlays"],
                     "missing_overlays": resolved["missing_overlays"],
                     "boards": [],

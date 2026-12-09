@@ -30,7 +30,7 @@ platforms/<soc_vendor>/<soc>/
 
 kernel/
 ├── versions.toml     # 内核系列与精确 tag
-├── modes.toml        # minimal/docker/nas/media/full-desktop 模式
+├── modes.toml        # minimal/minimal-systemd/docker/nas/media/full-desktop 模式
 ├── profiles/         # 纯 fragment 裁剪 profile（allnoconfig + whitelist）
 ├── features/         # Kconfig 片段：common + <soc_vendor>[/<soc>]
 └── series/           # 按 MAJOR.MINOR 的补丁与 extra.cfg

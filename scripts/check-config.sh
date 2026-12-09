@@ -2,7 +2,7 @@
 # 对最终内核 .config 做红线/闭包断言。
 #
 # 用法:
-#   check-config.sh --config <config-file> [--mode minimal|docker|nas|media|full-desktop]
+#   check-config.sh --config <config-file> [--mode minimal|minimal-systemd|docker|nas|media|full-desktop]
 #
 # TODO: 把 nanopi-r3s-kernel 的红线/闭包完整迁移到这里。
 set -euo pipefail
@@ -80,6 +80,19 @@ require_symbols \
 
 case "$MODE" in
     minimal)
+        # 非 systemd 变体：systemd 兼容项由 minimal-systemd 的 40-systemd feature 提供。
+        forbid_symbols \
+            CONFIG_FHANDLE \
+            CONFIG_NAMESPACES \
+            CONFIG_NET_NS \
+            CONFIG_UTS_NS
+        ;;
+    minimal-systemd)
+        require_symbols \
+            CONFIG_FHANDLE \
+            CONFIG_NAMESPACES \
+            CONFIG_NET_NS \
+            CONFIG_UTS_NS
         ;;
     docker|nas)
         require_symbols \

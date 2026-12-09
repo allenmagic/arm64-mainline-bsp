@@ -4,7 +4,7 @@
 # 必需 env:
 #   KERNEL_REPO, KERNEL_TAG, KERNEL_SRC, BASE, MODE, STAGE, WORK
 # 可选 env:
-#   PROFILE_FRAGMENTS / FEATURES / BOARD_CFGS / DTB_TARGETS（换行分隔）
+#   PROFILE_FRAGMENTS / FEATURES / EXTRA_FEATURES / BOARD_CFGS / DTB_TARGETS（换行分隔）
 #   SOC_CFG, SERIES_EXTRA, KERNEL_LOCALVERSION, JOBS
 set -euo pipefail
 
@@ -52,6 +52,11 @@ if [ -n "${PROFILE_FRAGMENTS:-}" ]; then
     while IFS= read -r fragment; do append_fragment "$fragment"; done <<< "$PROFILE_FRAGMENTS"
 else
     while IFS= read -r fragment; do append_fragment "$fragment"; done <<< "${FEATURES:-}"
+fi
+# profile 变体的叠加片段（例如 minimal-systemd 的 40-systemd）在 profile 之后合并，
+# 因此可以覆盖 30-auto-deny 中的 deny。
+if [ -n "${EXTRA_FEATURES:-}" ]; then
+    while IFS= read -r fragment; do append_fragment "$fragment"; done <<< "$EXTRA_FEATURES"
 fi
 append_fragment "${SOC_CFG:-}"
 while IFS= read -r fragment; do append_fragment "$fragment"; done <<< "${BOARD_CFGS:-}"

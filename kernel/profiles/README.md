@@ -7,6 +7,7 @@
 ```text
 make allnoconfig
   → 按文件名顺序合并 profile/*.cfg
+  → extra_features（若 mode 声明了 profile + extra_features）
   → SoC kernel.cfg
   → Board kernel.cfg（多板并集）
   → Series extra.cfg
@@ -16,6 +17,18 @@ make allnoconfig
 ```
 
 此时 `modes.toml` 的 mode features 会被跳过，因为 profile 已经完整表达了该模式的配置。
+
+### profile 变体
+
+mode 可以在 `kernel/modes.toml` 中通过 `profile = "<other-mode>"` 复用另一个
+mode 的 profile，并通过 `extra_features` 叠加 feature 片段。叠加片段在全部
+profile fragment 之后合并，因此可以覆盖 `30-auto-deny.cfg` 中的 deny，但不会
+重复整份 profile。当前 `minimal-systemd` 就是这样复用 `minimal` 并追加
+`kernel/features/common/40-systemd.cfg`。
+
+mode 还可以通过 `variants` 声明其在 CI 中展开后的产物集合。`minimal` 声明为
+`["minimal", "minimal-systemd"]`，因此 CI 选择 `TARGET_MODE=minimal` 时会构建
+两个内核产物；单独选择 `TARGET_MODE=minimal-systemd` 时只构建 systemd 变体。
 
 ## 文件约定
 
@@ -36,7 +49,19 @@ rockchip/rk3566/6.18/minimal/
 
 - `allnoconfig + profile + SoC/Board/Series` 产出 851 `=y` + 6 `=m`；
 - 实测 `Image` 约 9.6 MiB；
+- 非 systemd 变体：`FHANDLE`、`NAMESPACES`、`NET_NS`、`UTS_NS` 保持关闭；
 - golden 对照：`tests/golden/rockchip/rk3566/6.18/minimal.config`。
+
+### minimal-systemd
+
+```text
+复用 rockchip/rk3566/6.18/minimal/，追加 kernel/features/common/40-systemd.cfg
+```
+
+- 面向 Debian/Ubuntu 等 systemd 发行版 rootfs；
+- 追加 `FHANDLE`、`NAMESPACES`、`NET_NS`、`UTS_NS`（systemd-localed/hostnamed 的
+  `PrivateNetwork=`、udevd/timesyncd 的 `ProtectHostname=`）；
+- 其余与 `minimal` 完全一致；`check-config.sh --mode minimal-systemd` 会断言这些项。
 
 ### docker
 
