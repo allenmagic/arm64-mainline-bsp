@@ -2,7 +2,7 @@
 # 对最终内核 .config 做红线/闭包断言。
 #
 # 用法:
-#   check-config.sh --config <config-file> [--mode minimal|minimal-systemd|docker|nas|media|full-desktop]
+#   check-config.sh --config <config-file> [--mode minimal|minimal-systemd|minimal-nixos|docker|nas|media|full-desktop]
 #
 # TODO: 把 nanopi-r3s-kernel 的红线/闭包完整迁移到这里。
 set -euo pipefail
@@ -138,6 +138,28 @@ case "$MODE" in
             CONFIG_NAMESPACES \
             CONFIG_NET_NS \
             CONFIG_UTS_NS
+        minimal_common_asserts
+        ;;
+    minimal-nixos)
+        require_symbols \
+            CONFIG_FHANDLE \
+            CONFIG_NAMESPACES \
+            CONFIG_NET_NS \
+            CONFIG_UTS_NS \
+            CONFIG_CRYPTO_USER_API_HASH \
+            CONFIG_CRYPTO_HMAC \
+            CONFIG_CRYPTO_SHA256 \
+            CONFIG_AUTOFS_FS \
+            CONFIG_TMPFS_XATTR \
+            CONFIG_TMPFS_POSIX_ACL \
+            CONFIG_SYSVIPC \
+            CONFIG_IPC_NS \
+            CONFIG_PID_NS \
+            CONFIG_USER_NS
+        # 无 initrd：显式禁止，防止误开导致启动链不一致。
+        forbid_symbols \
+            CONFIG_BLK_DEV_INITRD \
+            CONFIG_RD_ZSTD
         minimal_common_asserts
         ;;
     docker|nas)

@@ -30,6 +30,12 @@ profile = "minimal"
 extra_features = ["40-systemd"]
 dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
 
+[modes.minimal-nixos]
+description = "极简无头路由 + NixOS (systemd/sandbox, 无 initrd) 兼容"
+profile = "minimal"
+extra_features = ["40-systemd", "40-nixos"]
+dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
+
 [modes.docker]
 description = "无头路由 + 容器宿主机（Docker / Podman / containerd）"
 features = [

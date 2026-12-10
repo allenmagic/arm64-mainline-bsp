@@ -63,6 +63,19 @@ rockchip/rk3566/6.18/minimal/
   `PrivateNetwork=`、udevd/timesyncd 的 `ProtectHostname=`）；
 - 其余与 `minimal` 完全一致；`check-config.sh --mode minimal-systemd` 会断言这些项。
 
+### minimal-nixos
+
+```text
+复用 rockchip/rk3566/6.18/minimal/，追加 40-systemd + 40-nixos
+```
+
+- 面向 `nanopi-r3s-nixos` 仓库：BSP 只产出内核/模块/DTB/U-Boot，NixOS 负责镜像；
+- **无 initrd**：不启用 `BLK_DEV_INITRD`/`RD_ZSTD`，`check-config.sh --mode minimal-nixos`
+  会显式断言它们为 n；
+- 追加 NixOS systemd 所需 `CRYPTO_USER_API_HASH/HMAC/SHA256`、`AUTOFS_FS`、
+  `TMPFS_XATTR/POSIX_ACL`、`SYSVIPC`、`IPC_NS/PID_NS/USER_NS` 和 cgroup 控制器；
+- golden 对照：`tests/golden/rockchip/rk3566/6.18/minimal-nixos.config`。
+
 ### docker
 
 ```text
