@@ -76,7 +76,12 @@ minimal_common_asserts() {
         CONFIG_ARM64_ERRATUM_2051678 \
         CONFIG_ARM64_ERRATUM_2077057 \
         CONFIG_ARM64_ERRATUM_2441009 \
-        CONFIG_ARM64_ERRATUM_2658417
+        CONFIG_ARM64_ERRATUM_2658417 \
+        CONFIG_CLK_RV1126B \
+        CONFIG_SERIAL_8250_MOXA_PCIE \
+        CONFIG_NET_VENDOR_ALIBABA \
+        CONFIG_NET_VENDOR_MUCSE \
+        CONFIG_NET_VENDOR_ZTE
 
     # 数值项
     require_value CONFIG_NR_CPUS 4
@@ -173,7 +178,12 @@ case "$MODE" in
         forbid_symbols \
             CONFIG_NETFILTER_XTABLES \
             CONFIG_IP_NF_IPTABLES \
-            CONFIG_IP6_NF_IPTABLES
+            CONFIG_IP6_NF_IPTABLES \
+            CONFIG_CLK_RV1126B \
+            CONFIG_SERIAL_8250_MOXA_PCIE \
+            CONFIG_NET_VENDOR_ALIBABA \
+            CONFIG_NET_VENDOR_MUCSE \
+            CONFIG_NET_VENDOR_ZTE
         ;;
     media|full-desktop)
         require_symbols CONFIG_NAMESPACES CONFIG_OVERLAY_FS
