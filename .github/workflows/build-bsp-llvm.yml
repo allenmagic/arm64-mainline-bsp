@@ -15,7 +15,7 @@ on:
         required: false
         type: string
       target_series:
-        description: "内核系列，例如 6.18 / 7.3（定时任务默认 6.18）"
+        description: "内核系列，例如 6.18 / 7.3（定时任务默认 7.3）"
         required: false
         type: string
       target_mode:
@@ -53,7 +53,7 @@ concurrency:
 
 env:
   # 定时任务默认追踪的内核系列与工具链
-  DEFAULT_SERIES: "6.18"
+  DEFAULT_SERIES: "7.3"
   DEFAULT_TOOLCHAIN: "llvm"
 
 jobs:
@@ -118,7 +118,7 @@ jobs:
           SHOULD_BUILD: ${{ steps.probe.outputs.should_build }}
           TARGET_BOARD: ${{ inputs.target_board }}
           TARGET_SOC: ${{ inputs.target_soc }}
-          TARGET_SERIES: ${{ inputs.target_series || env.DEFAULT_SERIES }}
+          TARGET_SERIES: ${{ inputs.target_series }}
           TARGET_MODE: ${{ inputs.target_mode }}
           INCLUDE_ALL: ${{ inputs.include_all }}
           OVERRIDE_KERNEL_TAG: ${{ steps.probe.outputs.kernel_tag }}
