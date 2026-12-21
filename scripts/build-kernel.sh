@@ -6,6 +6,8 @@
 # 可选 env:
 #   PROFILE_FRAGMENTS / FEATURES / EXTRA_FEATURES / BOARD_CFGS / DTB_TARGETS（换行分隔）
 #   SOC_CFG, SERIES_EXTRA, KERNEL_LOCALVERSION, JOBS
+#   LLVM=1（启用 Clang/LLD 构建，默认走 GCC）
+#   KERNEL_LTO_THIN=1（仅 LLVM=1 时生效，默认开启 ThinLTO）
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,8 +15,22 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 : "${BASE:=defconfig}" "${MODE:?}" "${STAGE:?}" "${WORK:?}"
 JOBS="${JOBS:-$(nproc)}"
 ARCH="${ARCH:-arm64}"
-CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-export ARCH CROSS_COMPILE
+export ARCH
+
+# 统一构造 make 工具链参数，确保 config / build / dtbs / modules_install 全程一致
+MAKE_ARGS=(ARCH="$ARCH" O="$WORK/kernel-build")
+if [ "${LLVM:-0}" = "1" ]; then
+    MAKE_ARGS+=(LLVM=1 LLVM_IAS=1)
+    [ -n "${CC:-}" ] && MAKE_ARGS+=(CC="$CC")
+    unset CROSS_COMPILE
+    echo "[kernel] toolchain: LLVM/Clang (CC=${CC:-clang})"
+else
+    CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
+    export CROSS_COMPILE
+    MAKE_ARGS+=(CROSS_COMPILE="$CROSS_COMPILE")
+    [ -n "${CC:-}" ] && MAKE_ARGS+=(CC="$CC")
+    echo "[kernel] toolchain: GCC (CROSS_COMPILE=$CROSS_COMPILE, CC=${CC:-${CROSS_COMPILE}gcc})"
+fi
 
 O="$WORK/kernel-build"
 mkdir -p "$O" "$STAGE/dtbs" "$STAGE/rootfs"
@@ -31,14 +47,19 @@ if [ -n "${KERNEL_SERIES:-}" ] && [ -n "${SOC_VENDOR:-}" ]; then
     if [ -d "$patch_dir" ]; then
         while IFS= read -r patch; do
             [ -n "$patch" ] || continue
-            echo "[kernel] apply patch $patch"
-            git -C "$KERNEL_SRC" apply "$patch"
+            # 幂等检查：缓存命中或多 MODE 循环时跳过已应用的补丁
+            if git -C "$KERNEL_SRC" apply --reverse --check "$patch" >/dev/null 2>&1; then
+                echo "[kernel] patch already applied, skip: $patch"
+            else
+                echo "[kernel] apply patch $patch"
+                git -C "$KERNEL_SRC" apply "$patch"
+            fi
         done < <(find "$patch_dir" -maxdepth 1 -name '*.patch' -type f | sort)
     fi
 fi
 
 echo "[kernel] base: $BASE"
-make -C "$KERNEL_SRC" O="$O" "$BASE"
+make -C "$KERNEL_SRC" "${MAKE_ARGS[@]}" "$BASE"
 
 append_fragment() {
     local fragment="$1"
@@ -68,16 +89,24 @@ if [ -n "${KERNEL_LOCALVERSION:-}" ]; then
     echo "CONFIG_LOCALVERSION=\"$KERNEL_LOCALVERSION\"" >> "$O/.config"
 fi
 
-make -C "$KERNEL_SRC" O="$O" olddefconfig
+# LLVM 模式下默认启用 ThinLTO（可通过 KERNEL_LTO_THIN=0 关闭）
+if [ "${LLVM:-0}" = "1" ] && [ "${KERNEL_LTO_THIN:-1}" = "1" ]; then
+    echo "[kernel] enable CONFIG_LTO_CLANG_THIN"
+    "$KERNEL_SRC/scripts/config" --file "$O/.config" \
+        -d LTO_NONE \
+        -e LTO_CLANG_THIN
+fi
+
+make -C "$KERNEL_SRC" "${MAKE_ARGS[@]}" olddefconfig
 "$REPO_ROOT/scripts/check-config.sh" --config "$O/.config" --mode "$MODE"
 
 echo "[kernel] build Image + modules"
-make -C "$KERNEL_SRC" O="$O" -j"$JOBS" Image modules
+make -C "$KERNEL_SRC" "${MAKE_ARGS[@]}" -j"$JOBS" Image modules
 
 echo "[kernel] build DTBs"
 while IFS= read -r target; do
     [ -n "$target" ] || continue
-    make -C "$KERNEL_SRC" O="$O" DTC_FLAGS=-@ "$target"
+    make -C "$KERNEL_SRC" "${MAKE_ARGS[@]}" DTC_FLAGS=-@ "$target"
     src="$O/arch/arm64/boot/dts/$target"
     [ -f "$src" ] || { echo "missing DTB: $src" >&2; exit 1; }
     mkdir -p "$STAGE/dtbs/$(dirname "$target")"
@@ -85,7 +114,7 @@ while IFS= read -r target; do
 done <<< "${DTB_TARGETS:-}"
 
 echo "[kernel] install modules"
-make -C "$KERNEL_SRC" O="$O" \
+make -C "$KERNEL_SRC" "${MAKE_ARGS[@]}" \
     INSTALL_MOD_PATH="$STAGE/rootfs" INSTALL_MOD_STRIP=1 modules_install
 
 KREL="$(cat "$O/include/config/kernel.release")"
