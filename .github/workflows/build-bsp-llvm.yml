@@ -1,4 +1,4 @@
-name: build-bsp
+name: build-bsp-llvm
 
 on:
   schedule:
@@ -48,7 +48,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-bsp-${{ github.ref }}
+  group: build-bsp-llvm-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -65,6 +65,7 @@ jobs:
       resolved_kernel_tag: ${{ steps.probe.outputs.kernel_tag }}
       release_tag: ${{ steps.probe.outputs.release_tag }}
       kernel_toolchain: ${{ steps.probe.outputs.kernel_toolchain }}
+      target_series: ${{ steps.probe.outputs.target_series }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -97,6 +98,7 @@ jobs:
           echo "kernel_tag=${KERNEL_TAG}" >> "$GITHUB_OUTPUT"
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "kernel_toolchain=${TOOLCHAIN}" >> "$GITHUB_OUTPUT"
+          echo "target_series=${SERIES}" >> "$GITHUB_OUTPUT"
 
           # 2. 定时任务检查 Release 是否已存在；存在则标记跳过
           if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
@@ -145,7 +147,7 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       BOARD_ID: ${{ matrix.board_id }}
       TARGET_BOARD: ${{ matrix.board_id }}
-      TARGET_SERIES: ${{ inputs.target_series || env.DEFAULT_SERIES }}
+      TARGET_SERIES: ${{ needs.setup.outputs.target_series }}
       TARGET_MODE: ${{ inputs.target_mode }}
       OVERRIDE_KERNEL_TAG: ${{ needs.setup.outputs.resolved_kernel_tag }}
       OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
