@@ -1,0 +1,318 @@
+name: build-bsp
+
+on:
+  schedule:
+    # 每天 UTC 02:30（北京时间 10:30）探测一次 kernel.org 新版本
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      target_board:
+        description: "BOARD_ID，例如 friendlyelec-nanopi-r3s"
+        required: false
+        type: string
+      target_soc:
+        description: "SoC，例如 rk3566 / rk3528"
+        required: false
+        type: string
+      target_series:
+        description: "内核系列，例如 6.18 / 7.3（定时任务默认 6.18）"
+        required: false
+        type: string
+      target_mode:
+        description: "裁剪模式，例如 minimal / docker / media"
+        required: false
+        type: string
+      kernel_toolchain:
+        description: "内核编译工具链（U-Boot 固定使用 GCC）"
+        required: false
+        type: choice
+        default: "llvm"
+        options:
+          - llvm
+          - gcc
+      include_all:
+        description: "包含 testing/developing 板卡"
+        required: false
+        type: boolean
+        default: false
+      override_kernel_tag:
+        description: "覆盖内核 tag（留空则自动探测该系列最新版）"
+        required: false
+        type: string
+      override_uboot_tag:
+        description: "覆盖 U-Boot tag"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-bsp-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 定时任务默认追踪的内核系列与工具链
+  DEFAULT_SERIES: "6.18"
+  DEFAULT_TOOLCHAIN: "llvm"
+
+jobs:
+  setup:
+    name: setup / validate
+    runs-on: ubuntu-24.04
+    outputs:
+      board_matrix: ${{ steps.matrix.outputs.board_matrix }}
+      resolved_kernel_tag: ${{ steps.probe.outputs.kernel_tag }}
+      release_tag: ${{ steps.probe.outputs.release_tag }}
+      kernel_toolchain: ${{ steps.probe.outputs.kernel_toolchain }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Probe latest kernel version & check existing release
+        id: probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERIES: ${{ inputs.target_series || env.DEFAULT_SERIES }}
+          MANUAL_TAG: ${{ inputs.override_kernel_tag }}
+          TOOLCHAIN: ${{ inputs.kernel_toolchain || env.DEFAULT_TOOLCHAIN }}
+        run: |
+          set -euo pipefail
+
+          # 1. 确定目标内核 tag
+          if [ -n "$MANUAL_TAG" ]; then
+            KERNEL_TAG="$MANUAL_TAG"
+          else
+            # 从 kernel.org 官方 JSON 探测指定系列的最新稳定版
+            LATEST_VER="$(curl -fsSL https://www.kernel.org/releases.json | jq -r --arg s "$SERIES" '
+              [.releases[] | select(.version == $s or (.version | startswith($s + "."))) | .version] | first // empty
+            ')"
+            [ -n "$LATEST_VER" ] || { echo "未能从 kernel.org 探测到系列 ${SERIES} 的版本" >&2; exit 1; }
+            KERNEL_TAG="v${LATEST_VER}"
+          fi
+
+          RELEASE_TAG="bsp-${KERNEL_TAG}"
+          echo "kernel_tag=${KERNEL_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "kernel_toolchain=${TOOLCHAIN}" >> "$GITHUB_OUTPUT"
+
+          # 2. 定时任务检查 Release 是否已存在；存在则标记跳过
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            if gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "Release ${RELEASE_TAG} 已存在，本次定时任务跳过编译。"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "准备构建: kernel=${KERNEL_TAG}, release=${RELEASE_TAG}, toolchain=${TOOLCHAIN}"
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate board matrix
+        id: matrix
+        env:
+          SHOULD_BUILD: ${{ steps.probe.outputs.should_build }}
+          TARGET_BOARD: ${{ inputs.target_board }}
+          TARGET_SOC: ${{ inputs.target_soc }}
+          TARGET_SERIES: ${{ inputs.target_series || env.DEFAULT_SERIES }}
+          TARGET_MODE: ${{ inputs.target_mode }}
+          INCLUDE_ALL: ${{ inputs.include_all }}
+          OVERRIDE_KERNEL_TAG: ${{ steps.probe.outputs.kernel_tag }}
+          OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
+        run: |
+          if [ "$SHOULD_BUILD" != "true" ]; then
+            echo "board_matrix=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/gen-matrix.py
+
+  build-board:
+    name: board-${{ matrix.board_id }}
+    needs: setup
+    if: ${{ needs.setup.outputs.board_matrix != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.board_matrix) }}
+    env:
+      ARCH: arm64
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      BOARD_ID: ${{ matrix.board_id }}
+      TARGET_BOARD: ${{ matrix.board_id }}
+      TARGET_SERIES: ${{ inputs.target_series || env.DEFAULT_SERIES }}
+      TARGET_MODE: ${{ inputs.target_mode }}
+      OVERRIDE_KERNEL_TAG: ${{ needs.setup.outputs.resolved_kernel_tag }}
+      OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
+      RELEASE_TAG: ${{ needs.setup.outputs.release_tag }}
+      KERNEL_TOOLCHAIN: ${{ needs.setup.outputs.kernel_toolchain }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-build
+
+      - name: Install LLVM/Clang toolchain
+        if: env.KERNEL_TOOLCHAIN == 'llvm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm
+
+      - name: Restore kernel source cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/linux-${{ matrix.kernel_tag }}
+          key: linux-src-${{ matrix.kernel_tag }}
+
+      - name: Restore U-Boot source cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/u-boot-${{ matrix.uboot_tag }}
+          key: uboot-src-${{ matrix.uboot_tag }}
+
+      - name: Restore rkbin cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/rkbin-${{ matrix.rkbin_commit }}
+          key: rkbin-${{ matrix.rkbin_commit }}
+
+      - name: Restore ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: ccache-board-${{ matrix.board_id }}-${{ env.KERNEL_TOOLCHAIN }}-${{ matrix.kernel_tag }}-${{ matrix.uboot_tag }}-${{ hashFiles('kernel/**', 'platforms/**', 'uboot/**') }}
+          restore-keys: |
+            ccache-board-${{ matrix.board_id }}-${{ env.KERNEL_TOOLCHAIN }}-${{ matrix.kernel_tag }}-
+            ccache-board-${{ matrix.board_id }}-${{ env.KERNEL_TOOLCHAIN }}-
+
+      - name: Generate board-local matrix
+        run: |
+          python3 scripts/gen-matrix.py > "$RUNNER_TEMP/matrix.json"
+
+      - name: Build U-Boot
+        env:
+          # U-Boot 固定使用 GCC，避免 rkbin/TPL 阶段遇到 Clang 兼容问题
+          CROSS_COMPILE: aarch64-linux-gnu-
+          CC: ccache aarch64-linux-gnu-gcc
+        run: |
+          set -euo pipefail
+          UBOOT_JSON="$(jq -c '.uboot[0]' "$RUNNER_TEMP/matrix.json")"
+          export UBOOT_REPO="$(jq -r '.repo' <<< "$UBOOT_JSON")"
+          export UBOOT_TAG="$(jq -r '.tag' <<< "$UBOOT_JSON")"
+          export UBOOT_DEFCONFIG="$(jq -r '.defconfig' <<< "$UBOOT_JSON")"
+          export UBOOT_CFG="$(jq -r '.uboot_cfg' <<< "$UBOOT_JSON")"
+          export RKBIN_REPO="$(jq -r '.rkbin_repo' <<< "$UBOOT_JSON")"
+          export RKBIN_COMMIT="$(jq -r '.rkbin_commit' <<< "$UBOOT_JSON")"
+          export RKBIN_TPL_GLOB="$(jq -r '.rkbin_tpl_glob' <<< "$UBOOT_JSON")"
+          export RKBIN_BL31_GLOB="$(jq -r '.rkbin_bl31_glob' <<< "$UBOOT_JSON")"
+          export MIN_SIZE_BYTES="$(jq -r '.min_size_bytes' <<< "$UBOOT_JSON")"
+          export UBOOT_SRC="$RUNNER_TEMP/u-boot-$UBOOT_TAG"
+          export RKBIN_SRC="$RUNNER_TEMP/rkbin-$RKBIN_COMMIT"
+          export STAGE="$RUNNER_TEMP/uboot-stage"
+          export WORK="$RUNNER_TEMP/uboot-work"
+          bash scripts/build-uboot.sh
+
+      - name: Build and release each mode
+        run: |
+          set -euo pipefail
+
+          # 按工具链配置内核编译环境变量
+          if [ "$KERNEL_TOOLCHAIN" = "llvm" ]; then
+            export LLVM=1
+            export LLVM_IAS=1
+            export CC="ccache clang"
+            unset CROSS_COMPILE
+          else
+            export CROSS_COMPILE="aarch64-linux-gnu-"
+            export CC="ccache aarch64-linux-gnu-gcc"
+            unset LLVM LLVM_IAS
+          fi
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${RELEASE_TAG}"
+          fi
+          echo "release tag: $TAG (toolchain: $KERNEL_TOOLCHAIN)"
+
+          mapfile -t MODES < <(jq -r '.boards[0].build_modes[]' "$RUNNER_TEMP/matrix.json")
+          for MODE in "${MODES[@]}"; do
+            echo "::group::board=$BOARD_ID mode=$MODE"
+            PKG="$(jq -c --arg b "$BOARD_ID" --arg m "$MODE" \
+              '.package[] | select(.board_id==$b and .mode==$m)' "$RUNNER_TEMP/matrix.json")"
+            KGID="$(jq -r '.kernel_group' <<< "$PKG")"
+            KG="$(jq -c --arg id "$KGID" \
+              '.kernel[] | select(.kernel_group_id==$id)' "$RUNNER_TEMP/matrix.json")"
+            [ -n "$KG" ] && [ "$KG" != "null" ] || { echo "kernel group not found: $KGID" >&2; exit 1; }
+
+            export KERNEL_REPO="$(jq -r '.kernel_repo' <<< "$KG")"
+            export KERNEL_TAG="$(jq -r '.kernel_tag' <<< "$KG")"
+            export KERNEL_SERIES="$(jq -r '.series' <<< "$KG")"
+            export SOC_VENDOR="$(jq -r '.soc_vendor' <<< "$KG")"
+            export KERNEL_SRC="$RUNNER_TEMP/linux-$KERNEL_TAG"
+            export BASE="$(jq -r '.base' <<< "$KG")"
+            export MODE
+            export KERNEL_LOCALVERSION="$(jq -r '.localversion' <<< "$KG")"
+            export SOC_CFG="$(jq -r '.soc_cfg' <<< "$KG")"
+            export SERIES_EXTRA="$(jq -r '.series_extra' <<< "$KG")"
+            export PROFILE_FRAGMENTS="$(jq -r '.profile_fragments[]' <<< "$KG")"
+            export FEATURES="$(jq -r '.features[]' <<< "$KG")"
+            export EXTRA_FEATURES="$(jq -r '.extra_features[]' <<< "$KG")"
+            export BOARD_CFGS="$(jq -r '.board_cfgs[]' <<< "$KG")"
+            export DTB_TARGETS="$(jq -r '.dtb_targets[]' <<< "$KG")"
+            export STAGE="$RUNNER_TEMP/kernel-stage-$MODE"
+            export WORK="$RUNNER_TEMP/kernel-work-$MODE"
+            bash scripts/build-kernel.sh
+
+            DTB_TARGET="$(jq -r '.dtb_target' <<< "$PKG")"
+            BASE_DTB="$STAGE/dtbs/$DTB_TARGET"
+            args=()
+            while IFS= read -r overlay; do
+              [ -n "$overlay" ] && args+=(--overlay "$overlay")
+            done < <(jq -r '.mode_overlays[]' <<< "$PKG")
+            while IFS= read -r overlay; do
+              [ -n "$overlay" ] && args+=(--overlay "$overlay")
+            done < <(jq -r '.board_overlays[]' <<< "$PKG")
+            scripts/apply-dtso.sh \
+              --base "$BASE_DTB" \
+              --output "$RUNNER_TEMP/final-$MODE.dtb" \
+              "${args[@]}"
+
+            fw_args=()
+            while IFS= read -r fw; do
+              [ -n "$fw" ] || continue
+              mkdir -p "firmware/$(dirname "$fw")"
+              curl -fsSL --retry 3 -o "firmware/$fw" \
+                "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/$fw"
+              fw_args+=(--firmware "firmware/$fw:$fw")
+            done < <(jq -r '.firmware_files[]' <<< "$PKG")
+
+            OUT_NAME="${BOARD_ID}-${MODE}-$(jq -r '.kernel_version' <<< "$PKG")"
+            scripts/package-bsp.sh \
+              --board-dir "$(jq -r '.board_dir' <<< "$PKG")" \
+              --kernel-build "$STAGE/kernel-build" \
+              --uboot-bin "$RUNNER_TEMP/uboot-stage/u-boot-rockchip.bin" \
+              --dtb "$RUNNER_TEMP/final-$MODE.dtb" \
+              --mode "$MODE" \
+              --modules-dir "$STAGE/rootfs" \
+              "${fw_args[@]}" \
+              --output "output/$OUT_NAME" \
+              --tar
+            scripts/verify-bsp.sh --bsp "output/$OUT_NAME.tar.zst"
+
+            if ! gh release view "$TAG" >/dev/null 2>&1; then
+              gh release create "$TAG" \
+                --title "$TAG" \
+                --notes "ARM64 mainline BSP build (${KERNEL_TOOLCHAIN}) ${GITHUB_SHA}" || true
+            fi
+            gh release upload "$TAG" "output/$OUT_NAME.tar.zst" --clobber
+
+            rm -rf "$STAGE" "$WORK" "output/$OUT_NAME" "output/$OUT_NAME.tar.zst"
+            echo "::endgroup::"
+          done
