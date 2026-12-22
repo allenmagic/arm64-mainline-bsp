@@ -10,7 +10,7 @@
 
 构建一套基于 **GitHub Actions** 的声明式、自动化主线 BSP（Board Support Package）构建系统，实现以下核心目标：
 
-1. **按内核系列、裁剪模式与 `kernel_group` 正交共享构建**：同一 SoC 厂商、同一 SoC、同一 `MAJOR.MINOR` 内核系列、同一裁剪模式（`mode`）、同一 `kernel_group` 的板卡共享编译 1 份精简主线 Linux 内核；`kernel_group` 默认等于 `BOARD_ID`，因此默认每块板卡有独立的 `uname -r`（`<KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`），多板卡需要共享时显式设置相同的 `kernel_group`。不同系列或模式在 CI 中并行构建，而 U-Boot 严格按板卡只编译 1 次，不随模式重复编译。
+1. **按内核系列、裁剪模式与 `kernel_group` 正交共享构建**：同一 SoC 厂商、同一 SoC、同一 `MAJOR.MINOR` 内核系列、同一裁剪模式（`mode`）、同一 `kernel_group` 的板卡共享编译 1 份精简主线 Linux 内核；`kernel_group` 默认等于 `BOARD_ID`，因此默认每块板卡有独立的 `uname -r`（`<KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`），多板卡需要共享时显式设置相同的 `kernel_group`。不同系列或模式在 CI 中并行构建，而 U-Boot 按“板卡 × 内核系列”各编译 1 次，不随模式重复编译。
 
 2. **CONFIG 与 DTS 同构联动裁剪**：摒弃粗粒度的二元“无头/有头”开关，将显示、GPU、VPU、音频等子系统的 Kconfig 裁剪片段与原子 DTS Overlay（`.dtso`）一一对应并在 `modes.toml` 中绑定声明，在构建期通过 `fdtoverlay` 静态合成为单一标准 `.dtb`，彻底消除驱动与设备树错配。
 
@@ -32,7 +32,7 @@ platforms/*/*/boards/*/*/board.toml + kernel/versions.toml + kernel/modes.toml +
        (python3 scripts/gen-matrix.py：校验配置，生成 board_matrix)
                                          │
                                          ▼
-                   [build-board（按 Board 并行，一个板卡一个 job）]
+                [build-board（按 Board × 内核系列并行，一个组合一个 job）]
                      ├─ 编译 U-Boot 1 次（v2026.01 / v2026.07...）
                      └─ for mode in board.build_modes:
                           • (soc_vendor, soc, series, mode, kernel_group) 6 级配置合并

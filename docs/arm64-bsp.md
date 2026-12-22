@@ -10,7 +10,7 @@
 
 构建一套基于 **GitHub Actions** 的声明式、自动化主线 BSP（Board Support Package）构建系统，实现以下核心目标：
 
-1. **按内核系列、裁剪模式与 `kernel_group` 正交共享构建**：同一 SoC 厂商、同一 SoC、同一 `MAJOR.MINOR` 内核系列、同一裁剪模式（`mode`）、同一 `kernel_group` 的板卡共享编译 1 份精简主线 Linux 内核；`kernel_group` 默认等于 `BOARD_ID`，因此默认每块板卡有独立的 `uname -r`（`<KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`），多板卡需要共享时显式设置相同的 `kernel_group`。不同系列或模式在 CI 中并行构建，而 U-Boot 严格按板卡只编译 1 次，不随模式重复编译。
+1. **按内核系列、裁剪模式与 `kernel_group` 正交共享构建**：同一 SoC 厂商、同一 SoC、同一 `MAJOR.MINOR` 内核系列、同一裁剪模式（`mode`）、同一 `kernel_group` 的板卡共享编译 1 份精简主线 Linux 内核；`kernel_group` 默认等于 `BOARD_ID`，因此默认每块板卡有独立的 `uname -r`（`<KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`），多板卡需要共享时显式设置相同的 `kernel_group`。不同系列或模式在 CI 中并行构建，而 U-Boot 按“板卡 × 内核系列”各编译 1 次，不随模式重复编译。
 
 2. **CONFIG 与 DTS 同构联动裁剪**：摒弃粗粒度的二元“无头/有头”开关，将显示、GPU、VPU、音频等子系统的 Kconfig 裁剪片段与原子 DTS Overlay（`.dtso`）一一对应并在 `modes.toml` 中绑定声明，在构建期通过 `fdtoverlay` 静态合成为单一标准 `.dtb`，彻底消除驱动与设备树错配。
 
@@ -32,7 +32,7 @@ platforms/*/*/boards/*/*/board.toml + kernel/versions.toml + kernel/modes.toml +
        (python3 scripts/gen-matrix.py：校验配置，生成 board_matrix)
                                          │
                                          ▼
-                   [build-board（按 Board 并行，一个板卡一个 job）]
+                [build-board（按 Board × 内核系列并行，一个组合一个 job）]
                      ├─ 编译 U-Boot 1 次（v2026.01 / v2026.07...）
                      └─ for mode in board.build_modes:
                           • (soc_vendor, soc, series, mode, kernel_group) 6 级配置合并
@@ -167,7 +167,8 @@ introduced = 2024
 soc_vendor = "rockchip"
 soc = "rk3566"
 # Armbian: KERNEL_TARGET / BRANCH（current/edge）→ 这里锁精确系列
-kernel_series = "6.18"
+# 单个字符串或数组均可；数组表示默认同时构建多个系列（如 6.18 + 7.3）
+kernel_series = ["6.18", "7.3"]
 # 默认参与 push 自动构建的裁剪模式列表（防止全量矩阵爆炸）
 # Armbian: HAS_VIDEO_OUTPUT / DEFAULT_OVERLAYS / BUILD_DESKTOP 等零散开关 → 这里收敛为 mode
 modes = ["minimal", "docker"]
@@ -227,7 +228,7 @@ first_part_start_mib = 16
 | `introduced` | Integer | 否 | 板卡上市年份（对应 Armbian `INTRODUCED`） |
 | `soc_vendor` | String | 是 | SoC 厂商（如 `"rockchip"`），必须与 `platforms/` 下的上级目录一致 |
 | `soc` | String | 是 | 所属 SoC 型号（如 `"rk3566"`、`"rk3528"`），必须与上级目录一致 |
-| `kernel_series` | String | 是 | 目标内核系列号（`MAJOR.MINOR` 格式，须在 `kernel/versions.toml` 中定义） |
+| `kernel_series` | String / Array | 是 | 目标内核系列号（`MAJOR.MINOR`，须在 `kernel/versions.toml` 中定义）；数组表示默认同时构建多个系列 |
 | `modes` | Array | 是 | 该板卡默认构建的裁剪模式列表（须在 `kernel/modes.toml` 中定义） |
 | `uboot.tag` | String | 是 | 该板卡锁定的 U-Boot 精确 tag；不同板卡可不同（如 R3S `v2026.01`、E20C `v2026.07`） |
 | `uboot.repo` | String | 否 | 覆盖 `uboot/versions.toml` 中的默认仓库 URL |
@@ -525,7 +526,7 @@ FIRST_PART_START_MIB="16"
 
 | 对比维度 | NanoPi R3S (RK3566) | Radxa E20C (RK3528A) |
 | ----- | ----- | ----- |
-| **目标内核系列 (`kernel_series`)** | `6.18` (LTS，如 `v6.18.66`) | `7.3` (Stable，如 `v7.3.2`；非 LTS，需规划迁移) |
+| **目标内核系列 (`kernel_series`)** | `["6.18", "7.3"]`（同时构建 LTS + Stable） | `7.3` (Stable，如 `v7.3.2`；非 LTS，需规划迁移) |
 | **默认启用模式 (`modes`)** | `["minimal", "docker"]` | `["minimal", "docker"]` |
 | **板卡制造商 (`board_vendor`)** | `friendlyelec` | `radxa` |
 | **板卡状态 (`status`)** | `supported` | `testing` |
@@ -545,11 +546,11 @@ FIRST_PART_START_MIB="16"
 
 1. **触发方式与按需定向构建**：
    * **日常构建 (`push`)**：当 `platforms/**`、`kernel/**`、`uboot/**`、`scripts/**` 或工作流文件变更时自动触发；仅构建 `status` 为 `supported` 的板卡，且只构建其在 `board.toml` 中声明的默认 `modes` 列表；`testing`/`developing` 仅手动触发。
-   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_series`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
+   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`；内核系列由 `board.toml` 声明（如 R3S 默认同时构建 6.18 + 7.3），不再单独选择。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
 2. **作业结构**：
-   * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`。
-   * `build-board`（按 Board 并行，一个板卡一个 job）：
-     1. 编译 U-Boot **1 次**；
+   * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`（每板卡 × 每系列一项）。
+   * `build-board`（按 Board × 内核系列并行，一个组合一个 job）：
+     1. 编译 U-Boot **1 次**（该系列 job 内复用）；
      2. 对该板卡的每个 `mode`：6 级配置合并 → `check-config.sh` → `Image/modules/DTB` → `fdtoverlay` → 固件 → `package-bsp.sh` → `verify-bsp.sh`；
      3. 直接上传 GitHub Release asset。
    * **不使用 `actions/upload-artifact` / `download-artifact`**，最终 BSP tar 就是 Release asset；避免 artifact 存储配额导致 CI 失败。

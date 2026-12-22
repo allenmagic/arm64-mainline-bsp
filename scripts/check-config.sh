@@ -105,6 +105,17 @@ minimal_common_asserts() {
     require_value CONFIG_R8169 m
 }
 
+# SquashFS + OverlayFS 根（squashfs-root 镜像）所需的最小符号集。
+# 由 features/common/50-root-overlay.cfg 提供（extra_features，合并于
+# 30-auto-deny 之后）；minimal-nixos 保持无 initrd，不适用。
+require_overlay_root() {
+    require_symbols \
+        CONFIG_BLK_DEV_INITRD \
+        CONFIG_SQUASHFS \
+        CONFIG_SQUASHFS_ZSTD \
+        CONFIG_OVERLAY_FS
+}
+
 # 路由器红线（骨架，后续扩充）
 require_symbols \
     CONFIG_TUN \
@@ -135,6 +146,7 @@ case "$MODE" in
             CONFIG_NAMESPACES \
             CONFIG_NET_NS \
             CONFIG_UTS_NS
+        require_overlay_root
         minimal_common_asserts
         ;;
     minimal-systemd)
@@ -143,6 +155,7 @@ case "$MODE" in
             CONFIG_NAMESPACES \
             CONFIG_NET_NS \
             CONFIG_UTS_NS
+        require_overlay_root
         minimal_common_asserts
         ;;
     minimal-nixos)
@@ -168,6 +181,8 @@ case "$MODE" in
         minimal_common_asserts
         ;;
     docker|nas)
+        # squashfs-root 镜像只跑在 minimal/docker 上；nas 不合并该 feature。
+        [ "$MODE" = "docker" ] && require_overlay_root
         require_symbols \
             CONFIG_NAMESPACES \
             CONFIG_USER_NS \

@@ -12,10 +12,6 @@ on:
         description: "SoC，例如 rk3566 / rk3528"
         required: false
         type: string
-      target_series:
-        description: "内核系列，例如 6.18 / 7.3"
-        required: false
-        type: string
       target_mode:
         description: "裁剪模式，例如 minimal（构建 minimal + minimal-systemd）/ docker / media"
         required: false
@@ -57,7 +53,6 @@ jobs:
         env:
           TARGET_BOARD: ${{ inputs.target_board }}
           TARGET_SOC: ${{ inputs.target_soc }}
-          TARGET_SERIES: ${{ inputs.target_series }}
           TARGET_MODE: ${{ inputs.target_mode }}
           INCLUDE_ALL: ${{ inputs.include_all }}
           OVERRIDE_KERNEL_TAG: ${{ inputs.override_kernel_tag }}
@@ -65,7 +60,8 @@ jobs:
         run: python3 scripts/gen-matrix.py
 
   build-board:
-    name: board-${{ matrix.board_id }}
+    # 一个板卡可能同时声明多个内核系列（如 6.18 + 7.3），每系列一个 job
+    name: board-${{ matrix.board_id }}-${{ matrix.series }}
     needs: setup
     if: ${{ needs.setup.outputs.board_matrix != '[]' }}
     runs-on: ubuntu-24.04
@@ -83,6 +79,8 @@ jobs:
       CC: ccache aarch64-linux-gnu-gcc
       BOARD_ID: ${{ matrix.board_id }}
       TARGET_BOARD: ${{ matrix.board_id }}
+      # 板卡级 job 按系列展开；local matrix 只生成本系列的 kernel/package 条目
+      TARGET_SERIES: ${{ matrix.series }}
       TARGET_MODE: ${{ inputs.target_mode }}
       OVERRIDE_KERNEL_TAG: ${{ inputs.override_kernel_tag }}
       OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}

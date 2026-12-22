@@ -181,9 +181,18 @@ def validate_board(
     if "introduced" in data and not isinstance(data["introduced"], int):
         raise BspError(f"{where}: introduced must be an integer year")
 
-    series = require(data, "kernel_series", where, str)
-    if series not in versions.get("series", {}):
-        raise BspError(f"{where}: kernel_series '{series}' is not in kernel/versions.toml")
+    # kernel_series 支持单个字符串或数组：数组表示该板默认同时构建多个
+    # 内核系列（如 nanopi-r3s 的 6.18 + 7.3），--target-series 只作为过滤。
+    series_raw = require(data, "kernel_series", where, (str, list))
+    if isinstance(series_raw, str):
+        series_list = [series_raw]
+    else:
+        if not series_raw or not all(isinstance(item, str) for item in series_raw):
+            raise BspError(f"{where}: kernel_series must be a string or a non-empty array of strings")
+        series_list = list(dict.fromkeys(series_raw))
+    for series in series_list:
+        if series not in versions.get("series", {}):
+            raise BspError(f"{where}: kernel_series '{series}' is not in kernel/versions.toml")
 
     board_modes = require(data, "modes", where, list)
     if not board_modes:
@@ -252,7 +261,7 @@ def validate_board(
         "status": status,
         "soc_vendor": soc_vendor,
         "soc": soc,
-        "kernel_series": series,
+        "kernel_series": series_list,
         "kernel_group": kernel_group,
         "modes": board_modes,
         "uboot": uboot,
@@ -323,7 +332,7 @@ def main() -> int:
             continue
         if args.target_soc and args.target_soc != board["soc"]:
             continue
-        if args.target_series and args.target_series != board["kernel_series"]:
+        if args.target_series and args.target_series not in board["kernel_series"]:
             continue
         if not explicit_filter and board["status"] != "supported":
             continue
@@ -344,11 +353,13 @@ def main() -> int:
 
     kernel_groups: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     uboot_entries: dict[str, dict[str, Any]] = {}
-    package_entries: dict[tuple[str, str], dict[str, Any]] = {}
+    package_entries: dict[tuple[str, str, str], dict[str, Any]] = {}
 
     for board in selected:
-        sv, soc, series = board["soc_vendor"], board["soc"], board["kernel_series"]
-        kernel_version = versions["series"][series]
+        sv, soc = board["soc_vendor"], board["soc"]
+        board_series = board["kernel_series"]
+        if args.target_series:
+            board_series = [s for s in board_series if s == args.target_series]
         uboot_entries[board["board_id"]] = {
             "board_id": board["board_id"],
             "board": board["board"],
@@ -366,7 +377,12 @@ def main() -> int:
             "min_size_bytes": board["uboot"]["min_size_bytes"],
         }
 
-        for mode_name in build_modes(board):
+        for series, mode_name in [
+            (series, mode_name)
+            for series in board_series
+            for mode_name in build_modes(board)
+        ]:
+            kernel_version = versions["series"][series]
             resolved = board["resolved_modes"].get(mode_name)
             if resolved is None:
                 resolved = resolve_mode(sv, soc, mode_name, modes)
@@ -414,7 +430,7 @@ def main() -> int:
             group["board_cfgs"].append(f"{board['path']}/kernel.cfg")
             group["dtb_targets"].append(board["kernel"]["dtb_target"])
 
-            package_entries[(board["board_id"], mode_name)] = {
+            package_entries[(board["board_id"], series, mode_name)] = {
                 "board_id": board["board_id"],
                 "board": board["board"],
                 "board_vendor": board["board_vendor"],
@@ -465,9 +481,14 @@ def main() -> int:
     )
 
     uboot_matrix = sorted(uboot_entries.values(), key=lambda item: item["board_id"])
-    package_matrix = sorted(package_entries.values(), key=lambda item: (item["board_id"], item["mode"]))
+    package_matrix = sorted(
+        package_entries.values(),
+        key=lambda item: (item["board_id"], item["series"], item["mode"]),
+    )
 
     result = {
+        # 一个板卡声明多个内核系列时展开为多个 board job（每系列一个），
+        # 这样 GitHub Actions 的矩阵、源码缓存与 ccache 都按系列隔离。
         "boards": sorted(
             [
                 {
@@ -476,19 +497,24 @@ def main() -> int:
                     "board_vendor": board["board_vendor"],
                     "soc_vendor": board["soc_vendor"],
                     "soc": board["soc"],
-                    "series": board["kernel_series"],
+                    "series": series,
                     "status": board["status"],
                     "modes": board["modes"],
                     "build_modes": build_modes(board),
-                    "kernel_tag": versions["series"][board["kernel_series"]]["tag"],
-                    "kernel_repo": versions["series"][board["kernel_series"]]["repo"],
+                    "kernel_tag": versions["series"][series]["tag"],
+                    "kernel_repo": versions["series"][series]["repo"],
                     "uboot_tag": override_uboot_tag or board["uboot"]["tag"],
                     "uboot_repo": board["uboot"].get("repo", uboot_versions["uboot"]["repo"]),
                     "rkbin_commit": uboot_versions["rkbin"]["commit"],
                 }
                 for board in selected
+                for series in (
+                    [s for s in board["kernel_series"] if s == args.target_series]
+                    if args.target_series
+                    else board["kernel_series"]
+                )
             ],
-            key=lambda item: item["board_id"],
+            key=lambda item: (item["board_id"], item["series"]),
         ),
         "kernel": kernel_matrix,
         "uboot": uboot_matrix,

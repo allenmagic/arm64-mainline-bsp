@@ -14,6 +14,8 @@
 [modes.minimal]
 description = "极简无头路由/网关（非 systemd：OpenRC/runit 等）：仅基础网络与转发栈"
 variants = ["minimal", "minimal-systemd"]
+# squashfs 根需要的 initrd/squashfs/overlay 在 30-auto-deny 之后合并
+extra_features = ["50-root-overlay"]
 features = [
   "00-arch-only",
   "strip-display",
@@ -27,7 +29,7 @@ dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"
 [modes.minimal-systemd]
 description = "极简无头路由/网关 + systemd 发行版兼容（Debian/Ubuntu 等）"
 profile = "minimal"
-extra_features = ["40-systemd"]
+extra_features = ["40-systemd", "50-root-overlay"]
 dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"]
 
 [modes.minimal-nixos]
@@ -38,6 +40,7 @@ dts_overlays = ["disable-display", "disable-gpu", "disable-vpu", "disable-audio"
 
 [modes.docker]
 description = "无头路由 + 容器宿主机（Docker / Podman / containerd）"
+extra_features = ["50-root-overlay"]
 features = [
   "00-arch-only",
   "strip-display",

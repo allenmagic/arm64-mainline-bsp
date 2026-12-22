@@ -9,7 +9,7 @@
 
 | BOARD_ID | SoC | 内核系列 | 状态 |
 |---|---|---|---|
-| `friendlyelec-nanopi-r3s` | RK3566 | 6.18 | supported |
+| `friendlyelec-nanopi-r3s` | RK3566 | 6.18 / 7.3 | supported |
 | `radxa-e20c` | RK3528 | 7.3 | testing |
 
 > `radxa-e20c` 暂无实物机器，暂时只保留骨架，不作为近期构建目标。
