@@ -324,12 +324,11 @@ def main() -> int:
             versions["series"][series]["tag"] = tag
     override_uboot_tag = os.environ.get("OVERRIDE_UBOOT_TAG", "").strip()
 
-    # 工具链维度（LLVM 工作流同时构建 gcc/llvm）。后缀进入
-    # CONFIG_LOCALVERSION，使两种内核的 uname -r 与 /lib/modules 互不冲突。
+    # 工具链维度（LLVM 工作流同时构建 gcc/llvm）。只记录到
+    # BOARD_META / 产物名，不进入 uname -r。
     kernel_toolchain = os.environ.get("KERNEL_TOOLCHAIN", "").strip()
     if kernel_toolchain and kernel_toolchain not in {"gcc", "llvm"}:
         raise BspError(f"KERNEL_TOOLCHAIN 必须是 gcc / llvm（当前 '{kernel_toolchain}'）")
-    toolchain_suffix = f"-{kernel_toolchain}" if kernel_toolchain else ""
 
     if args.target_series and args.target_series not in versions.get("series", {}):
         raise BspError(f"unknown target series: {args.target_series}")
@@ -368,15 +367,20 @@ def main() -> int:
     def expand_variants(mode_name: str) -> list[str]:
         return list(modes["modes"][mode_name].get("variants", [mode_name]))
 
-    def build_modes(board: dict[str, Any]) -> list[str]:
-        if args.target_mode:
-            return expand_variants(args.target_mode)
+    def declared_modes(board: dict[str, Any]) -> list[str]:
         result: list[str] = []
         for mode_name in board["modes"]:
             for variant in expand_variants(mode_name):
                 if variant not in result:
                     result.append(variant)
         return result
+
+    def build_modes(board: dict[str, Any]) -> list[str]:
+        declared = declared_modes(board)
+        if not args.target_mode:
+            return declared
+        # --target-mode 只能在板卡声明的模式内过滤，不能凭空构建别的模式。
+        return [variant for variant in expand_variants(args.target_mode) if variant in declared]
 
     kernel_groups: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     uboot_entries: dict[str, dict[str, Any]] = {}
@@ -387,6 +391,14 @@ def main() -> int:
         board_series = board["kernel_series"]
         if args.target_series:
             board_series = [s for s in board_series if s == args.target_series]
+        board_build_modes = build_modes(board)
+        if not board_build_modes:
+            # target_mode 与板卡声明不符：该板卡本次不构建
+            continue
+        # 单模式板卡不再把 mode 写进 uname：<ver>-<board_id>。
+        # 多模式板卡保留 -<mode>，避免两种模式的内核/模块目录重名。
+        # 按板卡声明的全部模式判断，不受 TARGET_MODE 过滤影响。
+        multi_mode = len(declared_modes(board)) > 1
         uboot_entries[board["board_id"]] = {
             "board_id": board["board_id"],
             "board": board["board"],
@@ -407,9 +419,10 @@ def main() -> int:
         for series, mode_name in [
             (series, mode_name)
             for series in board_series
-            for mode_name in build_modes(board)
+            for mode_name in board_build_modes
         ]:
             kernel_version = versions["series"][series]
+            mode_suffix = f"-{mode_name}" if multi_mode else ""
             resolved = board["resolved_modes"].get(mode_name)
             if resolved is None:
                 resolved = resolve_mode(sv, soc, mode_name, modes)
@@ -437,7 +450,7 @@ def main() -> int:
                     "mode": mode_name,
                     "kernel_group": board["kernel_group"],
                     "kernel_group_id": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
-                    "localversion": f"-{board['kernel_group']}-{mode_name}{toolchain_suffix}",
+                    "localversion": f"-{board['kernel_group']}{mode_suffix}",
                     "kernel_tag": kernel_version["tag"],
                     "kernel_repo": kernel_version["repo"],
                     "base": "allnoconfig" if profile_fragments else "defconfig",
@@ -468,12 +481,11 @@ def main() -> int:
                 "series": series,
                 "mode": mode_name,
                 "kernel_group": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
-                "kernel_localversion": f"-{board['kernel_group']}-{mode_name}{toolchain_suffix}",
+                "kernel_localversion": f"-{board['kernel_group']}{mode_suffix}",
                 "kernel_tag": kernel_version["tag"],
                 "kernel_version": kernel_version["tag"].lstrip("v"),
                 "kernel_release": (
-                    f"{kernel_version['tag'].lstrip('v')}-{board['kernel_group']}-{mode_name}"
-                    f"{toolchain_suffix}"
+                    f"{kernel_version['tag'].lstrip('v')}-{board['kernel_group']}{mode_suffix}"
                 ),
                 "kernel_toolchain": kernel_toolchain,
                 "uboot_tag": override_uboot_tag or board["uboot"]["tag"],
@@ -537,6 +549,7 @@ def main() -> int:
                     "rkbin_commit": uboot_versions["rkbin"]["commit"],
                 }
                 for board in selected
+                if build_modes(board)
                 for series in (
                     [s for s in board["kernel_series"] if s == args.target_series]
                     if args.target_series

@@ -11,9 +11,9 @@ soc = "rk3566"
 # 两者 profile/series_extra 均存在，产物按内核版本命名并存。
 kernel_series = ["6.18", "7.3"]
 
-# 默认参与 push 自动构建的裁剪模式列表。
-# minimal 通过 modes.toml 的 variants 自动展开为 minimal + minimal-systemd。
-modes = ["minimal", "docker"]
+# 只构建一个模式：docker（docker profile 已是 minimal 的超集，yunshu/base 共用）。
+# 单模式下内核 release 不再带 -<mode> 后缀：<ver>-friendlyelec-nanopi-r3s。
+modes = ["docker"]
 
 [uboot]
 # 按板卡锁定 U-Boot tag

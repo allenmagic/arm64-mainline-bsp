@@ -10,7 +10,7 @@
 
 构建一套基于 **GitHub Actions** 的声明式、自动化主线 BSP（Board Support Package）构建系统，实现以下核心目标：
 
-1. **按内核系列、裁剪模式与 `kernel_group` 正交共享构建**：同一 SoC 厂商、同一 SoC、同一 `MAJOR.MINOR` 内核系列、同一裁剪模式（`mode`）、同一 `kernel_group` 的板卡共享编译 1 份精简主线 Linux 内核；`kernel_group` 默认等于 `BOARD_ID`，因此默认每块板卡有独立的 `uname -r`（`<KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`），多板卡需要共享时显式设置相同的 `kernel_group`。不同系列或模式在 CI 中并行构建，而 U-Boot 按“板卡 × 内核系列”各编译 1 次，不随模式重复编译。
+1. **按内核系列、裁剪模式与 `kernel_group` 正交共享构建**：同一 SoC 厂商、同一 SoC、同一 `MAJOR.MINOR` 内核系列、同一裁剪模式（`mode`）、同一 `kernel_group` 的板卡共享编译 1 份精简主线 Linux 内核；`kernel_group` 默认等于 `BOARD_ID`，因此默认每块板卡有独立的 `uname -r`（单模式板卡为 `<KERNEL_VERSION>-<KERNEL_GROUP>`，多模式板卡追加 `-<MODE>`），多板卡需要共享时显式设置相同的 `kernel_group`。不同系列或模式在 CI 中并行构建，而 U-Boot 按“板卡 × 内核系列”各编译 1 次，不随模式重复编译。
 
 2. **CONFIG 与 DTS 同构联动裁剪**：摒弃粗粒度的二元“无头/有头”开关，将显示、GPU、VPU、音频等子系统的 Kconfig 裁剪片段与原子 DTS Overlay（`.dtso`）一一对应并在 `modes.toml` 中绑定声明，在构建期通过 `fdtoverlay` 静态合成为单一标准 `.dtb`，彻底消除驱动与设备树错配。
 
@@ -171,7 +171,8 @@ soc = "rk3566"
 kernel_series = ["6.18", "7.3"]
 # 默认参与 push 自动构建的裁剪模式列表（防止全量矩阵爆炸）
 # Armbian: HAS_VIDEO_OUTPUT / DEFAULT_OVERLAYS / BUILD_DESKTOP 等零散开关 → 这里收敛为 mode
-modes = ["minimal", "docker"]
+# 单模式板卡：uname -r 不带 -<mode>，如 7.3.9-friendlyelec-nanopi-r3s
+modes = ["docker"]
 
 [uboot]
 # 按板卡锁定 U-Boot tag：不同 SoC 的主线成熟度不同，不要求全局一致
@@ -429,7 +430,7 @@ extra_firmware_files = []
 
 > **纯 fragment profile**：R3S minimal 使用 `allnoconfig + 10-whitelist/20-values/30-auto-deny/40-safe-cuts`，最终产出 851 `=y` + 6 `=m`，`Image` 约 9.6 MiB。`30-auto-deny` 处理 Kconfig `select`/默认值自动开启的符号；`40-safe-cuts` 在保留 sing-box（`NFT_QUEUE`/`NETFILTER_NETLINK_QUEUE`）和 LED `HEARTBEAT`/`NETDEV` 的前提下继续裁剪。docker profile 为 912 `=y` + 16 `=m`，保留容器栈与 `NFT_FIB_*`，仍是纯 nftables。CI 用 `tests/golden/` 做最终 config diff。
 >
-> **`uname -r` 规则**：构建时写入 `CONFIG_LOCALVERSION="-<kernel_group>-<mode>"`，因此 `uname -r = <KERNEL_VERSION>-<kernel_group>-<mode>`；默认 `kernel_group = BOARD_ID`，例如 `6.18.66-friendlyelec-nanopi-r3s-minimal`、`6.18.66-friendlyelec-nanopi-r3s-docker`。多块板卡需要共享同一内核时，在各自 `board.toml` 中设置相同的 `kernel_group`。
+> **`uname -r` 规则**：单模式板卡写入 `CONFIG_LOCALVERSION="-<kernel_group>"`，`uname -r = <KERNEL_VERSION>-<kernel_group>`（R3S 只构建 docker，例如 `7.3.9-friendlyelec-nanopi-r3s`）；多模式板卡才追加 `-<mode>`。工具链（gcc/llvm）不进入 `uname -r`。默认 `kernel_group = BOARD_ID`；多块板卡需要共享同一内核时，在各自 `board.toml` 中设置相同的 `kernel_group`。
 
 **配置合并硬性约束**：
 
@@ -487,7 +488,7 @@ extra_firmware_files = []
     └── firmware/                        # 板卡与模式所需微码固件
 ```
 
-`<kernel_release> = <KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`（默认 `KERNEL_GROUP = BOARD_ID`），对应 `uname -r`；制品目录名仍使用基础版本 `<kver>`。
+`<kernel_release> = <KERNEL_VERSION>-<KERNEL_GROUP>`（单模式板卡；多模式追加 `-<MODE>`，默认 `KERNEL_GROUP = BOARD_ID`），对应 `uname -r`；制品目录名仍使用基础版本 `<kver>`。
 
 **Host 侧输出约定**：`output/` 只保留 `<board_id>-<mode>-<kver>/` 与同名 `.tar.zst`；内核/U-Boot 构建树、模块 staging 等中间产物放在 `cache/build/`，避免与发布产物混杂。
 
@@ -504,6 +505,8 @@ BOARD_STATUS="testing"
 KERNEL_SERIES="7.3"
 KERNEL_MODE="docker"
 KERNEL_VERSION="7.3.2"
+# R3S 单模式：KERNEL_RELEASE="7.3.9-friendlyelec-nanopi-r3s"
+# 多模式板卡：追加 -<mode>
 KERNEL_RELEASE="7.3.2-radxa-e20c-docker"
 KERNEL_GROUP="radxa-e20c"
 UBOOT_VERSION="v2026.07"
@@ -527,7 +530,7 @@ FIRST_PART_START_MIB="16"
 | 对比维度 | NanoPi R3S (RK3566) | Radxa E20C (RK3528A) |
 | ----- | ----- | ----- |
 | **目标内核系列 (`kernel_series`)** | `["6.18", "7.3"]`（同时构建 LTS + Stable） | `7.3` (Stable，如 `v7.3.2`；非 LTS，需规划迁移) |
-| **默认启用模式 (`modes`)** | `["minimal", "docker"]` | `["minimal", "docker"]` |
+| **默认启用模式 (`modes`)** | `["docker"]` | `["minimal", "docker"]` |
 | **板卡制造商 (`board_vendor`)** | `friendlyelec` | `radxa` |
 | **板卡状态 (`status`)** | `supported` | `testing` |
 | **串口控制台 (`console`)** | `ttyS2` / `1500000` | `ttyS0` / `1500000` |
@@ -547,7 +550,7 @@ FIRST_PART_START_MIB="16"
 1. **触发方式与按需定向构建**：
    * **日常构建 (`push`)**：当 `platforms/**`、`kernel/**`、`uboot/**`、`scripts/**` 或工作流文件变更时自动触发；仅构建 `status` 为 `supported` 的板卡，且只构建其在 `board.toml` 中声明的默认 `modes` 列表；`testing`/`developing` 仅手动触发。
    * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`；内核系列由 `board.toml` 声明（R3S 默认同时构建 6.18 + 7.3），不再单独选择。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
-   * **LLVM 日常构建**：`build-bsp-llvm.yml` 每日探测 `DEFAULT_SERIES`（默认 `6.18 7.3`）的最新版本，并按 `KERNEL_TOOLCHAINS`（默认 `gcc llvm`）**同时**编译两种工具链；内核 release 与制品名追加 `-gcc`/`-llvm`，已存在对应 `bsp-<tag>` Release 的系列自动跳过。
+   * **LLVM 日常构建**：`build-bsp-llvm.yml` 每日探测 `DEFAULT_SERIES`（默认 `6.18 7.3`）的最新版本，并按 `KERNEL_TOOLCHAINS`（默认 `gcc llvm`）**同时**编译两种工具链；所有系列/工具链并入同一个 `build-YYYYMMDD` Release，工具链只体现在制品名（`-gcc`/`-llvm`）与 `KERNEL_TOOLCHAIN`，不进入 `uname -r`；定时任务按系列检查当日 Release 中 gcc/llvm 资产是否齐套，齐套才跳过该系列。
 2. **作业结构**：
    * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`（每板卡 × 每系列一项）。
    * `build-board`（按 Board × 内核系列并行，一个组合一个 job）：
@@ -555,7 +558,7 @@ FIRST_PART_START_MIB="16"
      2. 对该板卡的每个 `mode`：6 级配置合并 → `check-config.sh` → `Image/modules/DTB` → `fdtoverlay` → 固件 → `package-bsp.sh` → `verify-bsp.sh`；
      3. 直接上传 GitHub Release asset。
    * **不使用 `actions/upload-artifact` / `download-artifact`**，最终 BSP tar 就是 Release asset；避免 artifact 存储配额导致 CI 失败。
-   * Release tag：tag push 使用 tag 本身；其他触发使用 `build-YYYYMMDD-<run_number>`。多个 board job 并发创建时采用“view/create 失败也继续 upload”的容错方式。
+   * Release tag：tag push 使用 tag 本身；其他触发使用 `build-YYYYMMDD`。LLVM 每日构建与主 BSP 共用同一个 Release（GCC/LLVM 资产并存）；多个 job 并发创建时采用“view/create 失败也继续 upload”的容错方式。
 3. **缓存与容错**：
    * 源码缓存：`linux-src-<tag>`、`uboot-src-<tag>`、`rkbin-<commit>`。
    * ccache：`ccache-board-<board_id>-<kernel_tag>-<uboot_tag>-<hash>`，`hash` 覆盖 `kernel/**`、`platforms/**`、`uboot/**`。

@@ -80,13 +80,13 @@ output/
 └── <board_id>-<mode>-<kver>.tar.zst
 ```
 
-`KERNEL_RELEASE = <KERNEL_VERSION>-<KERNEL_GROUP>-<MODE>`，默认
-`KERNEL_GROUP = BOARD_ID`，例如 `6.18.66-friendlyelec-nanopi-r3s-minimal`
-或 `6.18.66-friendlyelec-nanopi-r3s-docker`；制品目录名仍使用基础版本 `<kver>`。
+`KERNEL_RELEASE = <KERNEL_VERSION>-<KERNEL_GROUP>`，默认 `KERNEL_GROUP = BOARD_ID`，
+例如 R3S 单 docker 模式：`7.3.9-friendlyelec-nanopi-r3s`。多模式板卡才追加
+`-<MODE>`，避免同名冲突；制品目录名仍使用基础版本 `<kver>`。
 
-`build-bsp-llvm` 同时用 GCC 与 LLVM 各编译一份，`KERNEL_RELEASE` 追加
-`-gcc` / `-llvm`，制品名相应为
-`<board_id>-<mode>-<kver>-gcc.tar.zst` / `...-llvm.tar.zst`。
+`build-bsp-llvm` 同时用 GCC 与 LLVM 各编译一份，但工具链不进入 `uname -r`，
+只体现在制品名 `<board_id>-<mode>-<kver>-gcc.tar.zst` / `...-llvm.tar.zst`
+和 `BOARD_META.env` 的 `KERNEL_TOOLCHAIN`。
 
 当前 R3S minimal 产物：
 
@@ -102,7 +102,7 @@ output/friendlyelec-nanopi-r3s-minimal-6.18.66.tar.zst
 - `push` / `workflow_dispatch` → `setup` → `build-board`（每板一个 job）
 - 每个 board job：U-Boot 编译 1 次，然后逐个 mode 构建内核、合成 DTB、打包 BSP
 - **不使用 Actions artifacts**；最终 `.tar.zst` 直接上传 GitHub Release
-- Release tag：tag push 用 tag；其他触发用 `build-YYYYMMDD-<run_number>`
+- Release tag：tag push 用 tag；其他触发用 `build-YYYYMMDD`（LLVM 每日构建与主 BSP 共用同一个 Release，GCC/LLVM 资产并存）
 - 源码 / rkbin / ccache 分别使用 Actions cache
 
 ## 本地构建环境

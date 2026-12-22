@@ -101,11 +101,15 @@ PY
 BOARD_ID="${BOARD_VENDOR}-${BOARD}"
 TOOLCHAIN_SUFFIX=""
 [ -n "$TOOLCHAIN" ] && TOOLCHAIN_SUFFIX="-${TOOLCHAIN}"
-KERNEL_SUFFIX="${KERNEL_GROUP}-${MODE}${TOOLCHAIN_SUFFIX}"
-KERNEL_VERSION="${KERNEL_RELEASE%-${KERNEL_SUFFIX}}"
-if [ "$KERNEL_VERSION" = "$KERNEL_RELEASE" ]; then
-    fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_SUFFIX}' 结尾；请检查 CONFIG_LOCALVERSION 与 --toolchain"
-fi
+# 单模式板卡: <version>-<group>；多模式板卡: <version>-<group>-<mode>。
+# 工具链不再进入 kernel release（仅用于产物名 / BOARD_META）。
+case "$KERNEL_RELEASE" in
+    *-"$KERNEL_GROUP") KERNEL_VERSION="${KERNEL_RELEASE%-"$KERNEL_GROUP"}" ;;
+    *-"$KERNEL_GROUP"-"$MODE") KERNEL_VERSION="${KERNEL_RELEASE%-"$KERNEL_GROUP"-"$MODE"}" ;;
+    *)
+        fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_GROUP}[-${MODE}]' 结尾；请检查 CONFIG_LOCALVERSION"
+        ;;
+esac
 if [ -z "$OUT" ]; then
     OUT="output/${BOARD_ID}-${MODE}-${KERNEL_VERSION}${TOOLCHAIN_SUFFIX}"
 fi

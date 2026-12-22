@@ -51,6 +51,7 @@ jobs:
     outputs:
       board_matrix: ${{ steps.matrix.outputs.board_matrix }}
       override_series_tags: ${{ steps.probe.outputs.override_series_tags }}
+      release_tag: ${{ steps.probe.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -63,6 +64,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SERIES_LIST: ${{ env.DEFAULT_SERIES }}
           MANUAL_TAGS: ${{ inputs.override_kernel_tags }}
+          REQUIRED_TOOLCHAINS: ${{ env.KERNEL_TOOLCHAINS }}
         run: |
           set -euo pipefail
 
@@ -70,6 +72,18 @@ jobs:
           [ -n "$MANUAL_TAGS" ] || MANUAL_TAGS='{}'
           echo "$MANUAL_TAGS" | jq -e 'type == "object"' >/dev/null \
             || { echo "override_kernel_tags 必须是 JSON 对象" >&2; exit 1; }
+
+          # 所有系列/工具链共用同一个每日 Release：build-YYYYMMDD
+          RELEASE_TAG="build-$(date -u +%Y%m%d)"
+          echo "release tag: ${RELEASE_TAG}"
+
+          # 定时任务：先取该 Release 现有 assets，按系列判断 gcc/llvm 是否都已产出
+          ASSETS=""
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && \
+             gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            ASSETS="$(gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" \
+              --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          fi
 
           # 1. 每个系列确定目标 tag：手工覆盖优先，否则探测 kernel.org 最新稳定版
           series_json='[]'
@@ -85,13 +99,18 @@ jobs:
               TAG="v${LATEST_VER}"
             fi
 
-            RELEASE_TAG="bsp-${TAG}"
+            # 2. 该系列的所有工具链资产都已在当日 Release 中时，定时任务跳过该系列
+            VER="${TAG#v}"
             SHOULD_BUILD=true
-            # 2. 定时任务按系列检查 Release 是否已存在；存在则只跳过该系列
-            if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && \
-               gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-              echo "Release ${RELEASE_TAG} 已存在，定时任务跳过系列 ${S}"
-              SHOULD_BUILD=false
+            if [ -n "$ASSETS" ]; then
+              _missing=false
+              for T in ${REQUIRED_TOOLCHAINS:-gcc llvm}; do
+                printf '%s\n' "$ASSETS" | grep -q -- "-${VER}-${T}\.tar\.zst$" || _missing=true
+              done
+              if [ "$_missing" = false ]; then
+                echo "Release ${RELEASE_TAG} 已包含 ${TAG} 的 gcc/llvm 资产，跳过系列 ${S}"
+                SHOULD_BUILD=false
+              fi
             fi
 
             series_json="$(jq -c \
@@ -101,6 +120,7 @@ jobs:
           done
 
           OVERRIDES="$(jq -c 'map({key: .series, value: .kernel_tag}) | from_entries' <<< "$series_json")"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "series_json=${series_json}" >> "$GITHUB_OUTPUT"
           echo "override_series_tags=${OVERRIDES}" >> "$GITHUB_OUTPUT"
 
@@ -127,7 +147,7 @@ jobs:
           set -euo pipefail
           python3 scripts/gen-matrix.py > "$RUNNER_TEMP/matrix.json"
           # 按系列合并 release/skip 决策；再按 gcc/llvm 展开为独立 job。
-          # 已存在 Release 的系列在定时任务中整组剔除。
+          # 当日 Release 中已齐套的系列在定时任务中整组剔除。
           jq --argjson series "$SERIES_JSON" --arg toolchains "$TOOLCHAINS" '
             ($toolchains | split(" ") | map(select(length > 0))) as $ts
             | [ .boards[]
@@ -326,7 +346,7 @@ jobs:
             if ! gh release view "$TAG" >/dev/null 2>&1; then
               gh release create "$TAG" \
                 --title "$TAG" \
-                --notes "ARM64 mainline BSP build (${KERNEL_TOOLCHAIN}) ${GITHUB_SHA}" || true
+                --notes "ARM64 mainline BSP build ${GITHUB_SHA} (gcc + llvm)" || true
             fi
             gh release upload "$TAG" "output/$OUT_NAME.tar.zst" --clobber
 
