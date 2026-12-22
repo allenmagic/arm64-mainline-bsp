@@ -2,7 +2,7 @@
 # 校验 BSP 包内容一致性。
 #
 # 用法:
-#   verify-bsp.sh --bsp <board_id>-<mode>-<kver>.tar.zst
+#   verify-bsp.sh --bsp <board_id>-<kver>[-gcc|-llvm].tar.zst
 #   verify-bsp.sh --dir <extracted-artifact-dir>
 #
 # TODO: 补充模块依赖、固件清单、多板 DTB 清理等检查。

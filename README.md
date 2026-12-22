@@ -64,7 +64,7 @@ kernel_matrix / uboot_matrix / package_matrix
 
 ```text
 output/
-├── <board_id>-<mode>-<kver>/
+├── <board_id>-<kver>/
 │   ├── BOARD_META.env
 │   ├── boot/
 │   │   ├── Image -> vmlinuz-<kernel_release>
@@ -77,7 +77,7 @@ output/
 │   └── lib/
 │       ├── modules/<kernel_release>/
 │       └── firmware/
-└── <board_id>-<mode>-<kver>.tar.zst
+└── <board_id>-<kver>.tar.zst
 ```
 
 `KERNEL_RELEASE = <KERNEL_VERSION>-<KERNEL_GROUP>`，默认 `KERNEL_GROUP = BOARD_ID`，
@@ -86,7 +86,7 @@ output/
 
 `build-bsp-llvm` 固定 `friendlyelec-nanopi-r3s / rk3566 / docker`，触发时无参数；
 同时用 GCC 与 LLVM 各编译一份，但工具链不进入 `uname -r`，
-只体现在制品名 `<board_id>-<mode>-<kver>-gcc.tar.zst` / `...-llvm.tar.zst`
+只体现在制品名 `<board_id>-<kver>-gcc.tar.zst` / `...-llvm.tar.zst`
 和 `BOARD_META.env` 的 `KERNEL_TOOLCHAIN`。
 
 当前 R3S minimal 产物：

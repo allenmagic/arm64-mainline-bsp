@@ -111,7 +111,7 @@ case "$KERNEL_RELEASE" in
         ;;
 esac
 if [ -z "$OUT" ]; then
-    OUT="output/${BOARD_ID}-${MODE}-${KERNEL_VERSION}${TOOLCHAIN_SUFFIX}"
+    OUT="output/${BOARD_ID}-${KERNEL_VERSION}${TOOLCHAIN_SUFFIX}"
 fi
 OUT="$(realpath -m "$OUT")"
 case "$OUT" in

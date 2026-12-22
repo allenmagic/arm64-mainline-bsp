@@ -205,7 +205,7 @@ jobs:
               fw_args+=(--firmware "firmware/$fw:$fw")
             done < <(jq -r '.firmware_files[]' <<< "$PKG")
 
-            OUT_NAME="${BOARD_ID}-${MODE}-$(jq -r '.kernel_version' <<< "$PKG")"
+            OUT_NAME="${BOARD_ID}-$(jq -r '.kernel_version' <<< "$PKG")"
             scripts/package-bsp.sh \
               --board-dir "$(jq -r '.board_dir' <<< "$PKG")" \
               --kernel-build "$STAGE/kernel-build" \

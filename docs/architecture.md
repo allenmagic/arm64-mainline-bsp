@@ -40,7 +40,7 @@ platforms/*/*/boards/*/*/board.toml + kernel/versions.toml + kernel/modes.toml +
                           • DTC_FLAGS="-@" + fdtoverlay 静态合成 DTB
                           • 打包 BSP
                           • 直接上传 GitHub Release asset:
-                            <board_id>-<mode>-<kver>.tar.zst
+                            <board_id>-<kver>.tar.zst
                                          │
                                          ▼
                               GitHub Release（不使用 actions artifacts）
@@ -470,10 +470,10 @@ extra_firmware_files = []
 
 ### 3.6 标准化 BSP 产物与下游对接契约 (`BOARD_META.env`)
 
-`package-bsp` 按 `(board_id, mode)` 并行（`board_id = <board_vendor>-<board>`），合并对应内核产物与 U-Boot 产物，清理非当前板卡 DTB，并自动生成 `BOARD_META.env` 打入 `<board_id>-<mode>-<kver>.tar.zst`：
+`package-bsp` 按 `(board_id, mode)` 并行（`board_id = <board_vendor>-<board>`），合并对应内核产物与 U-Boot 产物，清理非当前板卡 DTB，并自动生成 `BOARD_META.env` 打入 `<board_id>-<kver>.tar.zst`（mode 仅用于构建，不进入制品名）：
 
 ```text
-<board_id>-<mode>-<kver>.tar.zst
+<board_id>-<kver>.tar.zst
 ├── BOARD_META.env                       # 下游唯一元数据契约（可直接在 Shell 中 source）
 ├── bootloader/
 │   └── u-boot-rockchip.bin              # 完整引导固件
@@ -490,7 +490,7 @@ extra_firmware_files = []
 
 `<kernel_release> = <KERNEL_VERSION>-<KERNEL_GROUP>`（单模式板卡；多模式追加 `-<MODE>`，默认 `KERNEL_GROUP = BOARD_ID`），对应 `uname -r`；制品目录名仍使用基础版本 `<kver>`。
 
-**Host 侧输出约定**：`output/` 只保留 `<board_id>-<mode>-<kver>/` 与同名 `.tar.zst`；内核/U-Boot 构建树、模块 staging 等中间产物放在 `cache/build/`，避免与发布产物混杂。
+**Host 侧输出约定**：`output/` 只保留 `<board_id>-<kver>/` 与同名 `.tar.zst`；内核/U-Boot 构建树、模块 staging 等中间产物放在 `cache/build/`，避免与发布产物混杂。
 
 **`BOARD_META.env` 内容规范**：
 
