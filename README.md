@@ -84,7 +84,8 @@ output/
 例如 R3S 单 docker 模式：`7.3.9-friendlyelec-nanopi-r3s`。多模式板卡才追加
 `-<MODE>`，避免同名冲突；制品目录名仍使用基础版本 `<kver>`。
 
-`build-bsp-llvm` 同时用 GCC 与 LLVM 各编译一份，但工具链不进入 `uname -r`，
+`build-bsp-llvm` 固定 `friendlyelec-nanopi-r3s / rk3566 / docker`，触发时无参数；
+同时用 GCC 与 LLVM 各编译一份，但工具链不进入 `uname -r`，
 只体现在制品名 `<board_id>-<mode>-<kver>-gcc.tar.zst` / `...-llvm.tar.zst`
 和 `BOARD_META.env` 的 `KERNEL_TOOLCHAIN`。
 
