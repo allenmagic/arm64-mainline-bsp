@@ -3,11 +3,11 @@
 
 [series."6.18"]
 track = "lts"
-tag = "v6.18.68"
+tag = "v6.18.70"
 repo = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
 
 
 [series."7.3"]
 track = "stable"
-tag = "v7.3.9"
+tag = "v7.3.10"
 repo = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
