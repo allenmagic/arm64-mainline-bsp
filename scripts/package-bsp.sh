@@ -8,6 +8,7 @@
 #     --uboot-bin cache/build/uboot-r3s/u-boot-rockchip.bin \
 #     --dtb output/r3s-minimal/rk3566-nanopi-r3s.dtb \
 #     --mode minimal \
+#     [--toolchain gcc|llvm] \
 #     [--modules-dir output/r3s-minimal/rootfs] \
 #     [--firmware /path/rtl8168h-2.fw:rtl_nic/rtl8168h-2.fw] \
 #     [--output output/<board_id>-<mode>-<kver>] \
@@ -29,6 +30,7 @@ KERNEL_BUILD=""
 UBOOT_BIN=""
 DTB=""
 MODE=""
+TOOLCHAIN=""
 MODULES_DIR=""
 OUT=""
 MAKE_TAR=0
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
         --uboot-bin)   UBOOT_BIN="$2"; shift 2 ;;
         --dtb)         DTB="$2"; shift 2 ;;
         --mode)        MODE="$2"; shift 2 ;;
+        --toolchain)   TOOLCHAIN="$2"; shift 2 ;;
         --modules-dir) MODULES_DIR="$2"; shift 2 ;;
         --firmware)    FIRMWARE+=("$2"); shift 2 ;;
         --output)      OUT="$2"; shift 2 ;;
@@ -55,6 +58,10 @@ done
 [ -n "$UBOOT_BIN" ] || fatal "缺少 --uboot-bin"
 [ -n "$DTB" ] || fatal "缺少 --dtb"
 [ -n "$MODE" ] || fatal "缺少 --mode"
+case "$TOOLCHAIN" in
+    ""|gcc|llvm) ;;
+    *) fatal "--toolchain 只能是 gcc / llvm（当前 '$TOOLCHAIN'）" ;;
+esac
 [ -f "$BOARD_DIR/board.toml" ] || fatal "board.toml 不存在: $BOARD_DIR"
 [ -f "$UBOOT_BIN" ] || fatal "U-Boot 产物不存在: $UBOOT_BIN"
 [ -f "$DTB" ] || fatal "DTB 不存在: $DTB"
@@ -92,13 +99,15 @@ PY
 )"
 
 BOARD_ID="${BOARD_VENDOR}-${BOARD}"
-KERNEL_SUFFIX="${KERNEL_GROUP}-${MODE}"
+TOOLCHAIN_SUFFIX=""
+[ -n "$TOOLCHAIN" ] && TOOLCHAIN_SUFFIX="-${TOOLCHAIN}"
+KERNEL_SUFFIX="${KERNEL_GROUP}-${MODE}${TOOLCHAIN_SUFFIX}"
 KERNEL_VERSION="${KERNEL_RELEASE%-${KERNEL_SUFFIX}}"
 if [ "$KERNEL_VERSION" = "$KERNEL_RELEASE" ]; then
-    fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_SUFFIX}' 结尾；请检查 CONFIG_LOCALVERSION"
+    fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_SUFFIX}' 结尾；请检查 CONFIG_LOCALVERSION 与 --toolchain"
 fi
 if [ -z "$OUT" ]; then
-    OUT="output/${BOARD_ID}-${MODE}-${KERNEL_VERSION}"
+    OUT="output/${BOARD_ID}-${MODE}-${KERNEL_VERSION}${TOOLCHAIN_SUFFIX}"
 fi
 OUT="$(realpath -m "$OUT")"
 case "$OUT" in
@@ -144,6 +153,7 @@ BOARD_MODEL="$BOARD_MODEL"
 BOARD_STATUS="$BOARD_STATUS"
 KERNEL_SERIES="$KERNEL_SERIES"
 KERNEL_MODE="$MODE"
+KERNEL_TOOLCHAIN="$TOOLCHAIN"
 KERNEL_VERSION="$KERNEL_VERSION"
 KERNEL_RELEASE="$KERNEL_RELEASE"
 KERNEL_GROUP="$KERNEL_GROUP"

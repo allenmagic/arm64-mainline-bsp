@@ -547,6 +547,7 @@ FIRST_PART_START_MIB="16"
 1. **触发方式与按需定向构建**：
    * **日常构建 (`push`)**：当 `platforms/**`、`kernel/**`、`uboot/**`、`scripts/**` 或工作流文件变更时自动触发；仅构建 `status` 为 `supported` 的板卡，且只构建其在 `board.toml` 中声明的默认 `modes` 列表；`testing`/`developing` 仅手动触发。
    * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`；内核系列由 `board.toml` 声明（如 R3S 默认同时构建 6.18 + 7.3），不再单独选择。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
+   * **LLVM 日常构建 (`build-bsp-llvm.yml`)**：每日探测 `DEFAULT_SERIES`（默认 `6.18 7.3`）最新版，并按 `KERNEL_TOOLCHAINS`（默认 `gcc llvm`）分别编译；内核 release 追加 `-gcc`/`-llvm`，制品名同样带后缀，已存在对应 `bsp-<tag>` Release 的系列自动跳过。
 2. **作业结构**：
    * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`（每板卡 × 每系列一项）。
    * `build-board`（按 Board × 内核系列并行，一个组合一个 job）：

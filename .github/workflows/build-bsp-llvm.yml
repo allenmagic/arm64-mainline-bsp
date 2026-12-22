@@ -18,14 +18,6 @@ on:
         description: "裁剪模式，例如 minimal / docker / media"
         required: false
         type: string
-      kernel_toolchain:
-        description: "内核编译工具链（U-Boot 固定使用 GCC）"
-        required: false
-        type: choice
-        default: "llvm"
-        options:
-          - llvm
-          - gcc
       include_all:
         description: "包含 testing/developing 板卡"
         required: false
@@ -48,9 +40,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 定时任务默认追踪的内核系列（同时构建，不再二选一）与工具链
+  # 定时任务默认追踪的内核系列与工具链：两两组合全部构建，触发时不再选择
   DEFAULT_SERIES: "6.18 7.3"
-  DEFAULT_TOOLCHAIN: "llvm"
+  KERNEL_TOOLCHAINS: "gcc llvm"
 
 jobs:
   setup:
@@ -58,7 +50,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       board_matrix: ${{ steps.matrix.outputs.board_matrix }}
-      kernel_toolchain: ${{ steps.probe.outputs.kernel_toolchain }}
       override_series_tags: ${{ steps.probe.outputs.override_series_tags }}
     steps:
       - uses: actions/checkout@v7
@@ -72,7 +63,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SERIES_LIST: ${{ env.DEFAULT_SERIES }}
           MANUAL_TAGS: ${{ inputs.override_kernel_tags }}
-          TOOLCHAIN: ${{ inputs.kernel_toolchain || env.DEFAULT_TOOLCHAIN }}
         run: |
           set -euo pipefail
 
@@ -111,7 +101,6 @@ jobs:
           done
 
           OVERRIDES="$(jq -c 'map({key: .series, value: .kernel_tag}) | from_entries' <<< "$series_json")"
-          echo "kernel_toolchain=${TOOLCHAIN}" >> "$GITHUB_OUTPUT"
           echo "series_json=${series_json}" >> "$GITHUB_OUTPUT"
           echo "override_series_tags=${OVERRIDES}" >> "$GITHUB_OUTPUT"
 
@@ -133,22 +122,30 @@ jobs:
           OVERRIDE_SERIES_TAGS: ${{ steps.probe.outputs.override_series_tags }}
           OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
           SERIES_JSON: ${{ steps.probe.outputs.series_json }}
+          TOOLCHAINS: ${{ env.KERNEL_TOOLCHAINS }}
         run: |
           set -euo pipefail
           python3 scripts/gen-matrix.py > "$RUNNER_TEMP/matrix.json"
-          # 按系列合并 release/skip 决策；已存在 Release 的系列在定时任务中剔除
-          jq --argjson series "$SERIES_JSON" '
-            [ .boards[]
-              | . as $b
-              | ($series[] | select(.series == $b.series)) as $s
-              | select($s.should_build)
-              | $b + {kernel_tag: $s.kernel_tag, release_tag: $s.release_tag}
-            ]' "$RUNNER_TEMP/matrix.json" > "$RUNNER_TEMP/boards.json"
+          # 按系列合并 release/skip 决策；再按 gcc/llvm 展开为独立 job。
+          # 已存在 Release 的系列在定时任务中整组剔除。
+          jq --argjson series "$SERIES_JSON" --arg toolchains "$TOOLCHAINS" '
+            ($toolchains | split(" ") | map(select(length > 0))) as $ts
+            | [ .boards[]
+                | . as $b
+                | ($series[] | select(.series == $b.series)) as $s
+                | select($s.should_build)
+                | $ts[] as $t
+                | $b + {
+                    kernel_tag: $s.kernel_tag,
+                    release_tag: $s.release_tag,
+                    toolchain: $t
+                  }
+              ]' "$RUNNER_TEMP/matrix.json" > "$RUNNER_TEMP/boards.json"
           echo "board_matrix=$(jq -c . "$RUNNER_TEMP/boards.json")" >> "$GITHUB_OUTPUT"
 
   build-board:
-    # 每个板卡 × 内核系列一个 job（默认 6.18 + 7.3）
-    name: board-${{ matrix.board_id }}-${{ matrix.series }}
+    # 每个板卡 × 内核系列 × 工具链一个 job（默认 6.18/7.3 × gcc/llvm）
+    name: board-${{ matrix.board_id }}-${{ matrix.series }}-${{ matrix.toolchain }}
     needs: setup
     if: ${{ needs.setup.outputs.board_matrix != '[]' }}
     runs-on: ubuntu-24.04
@@ -169,7 +166,7 @@ jobs:
       OVERRIDE_SERIES_TAGS: ${{ needs.setup.outputs.override_series_tags }}
       OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
       RELEASE_TAG: ${{ matrix.release_tag }}
-      KERNEL_TOOLCHAIN: ${{ needs.setup.outputs.kernel_toolchain }}
+      KERNEL_TOOLCHAIN: ${{ matrix.toolchain }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -312,13 +309,14 @@ jobs:
               fw_args+=(--firmware "firmware/$fw:$fw")
             done < <(jq -r '.firmware_files[]' <<< "$PKG")
 
-            OUT_NAME="${BOARD_ID}-${MODE}-$(jq -r '.kernel_version' <<< "$PKG")"
+            OUT_NAME="${BOARD_ID}-${MODE}-$(jq -r '.kernel_version' <<< "$PKG")-${KERNEL_TOOLCHAIN}"
             scripts/package-bsp.sh \
               --board-dir "$(jq -r '.board_dir' <<< "$PKG")" \
               --kernel-build "$STAGE/kernel-build" \
               --uboot-bin "$RUNNER_TEMP/uboot-stage/u-boot-rockchip.bin" \
               --dtb "$RUNNER_TEMP/final-$MODE.dtb" \
               --mode "$MODE" \
+              --toolchain "$KERNEL_TOOLCHAIN" \
               --modules-dir "$STAGE/rootfs" \
               "${fw_args[@]}" \
               --output "output/$OUT_NAME" \

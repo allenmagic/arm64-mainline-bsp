@@ -324,6 +324,13 @@ def main() -> int:
             versions["series"][series]["tag"] = tag
     override_uboot_tag = os.environ.get("OVERRIDE_UBOOT_TAG", "").strip()
 
+    # 工具链维度（LLVM 工作流同时构建 gcc/llvm）。后缀进入
+    # CONFIG_LOCALVERSION，使两种内核的 uname -r 与 /lib/modules 互不冲突。
+    kernel_toolchain = os.environ.get("KERNEL_TOOLCHAIN", "").strip()
+    if kernel_toolchain and kernel_toolchain not in {"gcc", "llvm"}:
+        raise BspError(f"KERNEL_TOOLCHAIN 必须是 gcc / llvm（当前 '{kernel_toolchain}'）")
+    toolchain_suffix = f"-{kernel_toolchain}" if kernel_toolchain else ""
+
     if args.target_series and args.target_series not in versions.get("series", {}):
         raise BspError(f"unknown target series: {args.target_series}")
     if args.target_mode and args.target_mode not in modes.get("modes", {}):
@@ -430,7 +437,7 @@ def main() -> int:
                     "mode": mode_name,
                     "kernel_group": board["kernel_group"],
                     "kernel_group_id": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
-                    "localversion": f"-{board['kernel_group']}-{mode_name}",
+                    "localversion": f"-{board['kernel_group']}-{mode_name}{toolchain_suffix}",
                     "kernel_tag": kernel_version["tag"],
                     "kernel_repo": kernel_version["repo"],
                     "base": "allnoconfig" if profile_fragments else "defconfig",
@@ -461,12 +468,14 @@ def main() -> int:
                 "series": series,
                 "mode": mode_name,
                 "kernel_group": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
-                "kernel_localversion": f"-{board['kernel_group']}-{mode_name}",
+                "kernel_localversion": f"-{board['kernel_group']}-{mode_name}{toolchain_suffix}",
                 "kernel_tag": kernel_version["tag"],
                 "kernel_version": kernel_version["tag"].lstrip("v"),
                 "kernel_release": (
                     f"{kernel_version['tag'].lstrip('v')}-{board['kernel_group']}-{mode_name}"
+                    f"{toolchain_suffix}"
                 ),
+                "kernel_toolchain": kernel_toolchain,
                 "uboot_tag": override_uboot_tag or board["uboot"]["tag"],
                 "board_dir": board["path"],
                 "dtb_target": board["kernel"]["dtb_target"],
