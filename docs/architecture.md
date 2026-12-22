@@ -167,7 +167,8 @@ introduced = 2024
 soc_vendor = "rockchip"
 soc = "rk3566"
 # Armbian: KERNEL_TARGET / BRANCH（current/edge）→ 这里锁精确系列
-kernel_series = "6.18"
+# 单个字符串或数组均可；数组表示默认同时构建多个系列（如 6.18 + 7.3）
+kernel_series = ["6.18", "7.3"]
 # 默认参与 push 自动构建的裁剪模式列表（防止全量矩阵爆炸）
 # Armbian: HAS_VIDEO_OUTPUT / DEFAULT_OVERLAYS / BUILD_DESKTOP 等零散开关 → 这里收敛为 mode
 modes = ["minimal", "docker"]
@@ -227,7 +228,7 @@ first_part_start_mib = 16
 | `introduced` | Integer | 否 | 板卡上市年份（对应 Armbian `INTRODUCED`） |
 | `soc_vendor` | String | 是 | SoC 厂商（如 `"rockchip"`），必须与 `platforms/` 下的上级目录一致 |
 | `soc` | String | 是 | 所属 SoC 型号（如 `"rk3566"`、`"rk3528"`），必须与上级目录一致 |
-| `kernel_series` | String | 是 | 目标内核系列号（`MAJOR.MINOR` 格式，须在 `kernel/versions.toml` 中定义） |
+| `kernel_series` | String / Array | 是 | 目标内核系列号（`MAJOR.MINOR`，须在 `kernel/versions.toml` 中定义）；数组表示默认同时构建多个系列 |
 | `modes` | Array | 是 | 该板卡默认构建的裁剪模式列表（须在 `kernel/modes.toml` 中定义） |
 | `uboot.tag` | String | 是 | 该板卡锁定的 U-Boot 精确 tag；不同板卡可不同（如 R3S `v2026.01`、E20C `v2026.07`） |
 | `uboot.repo` | String | 否 | 覆盖 `uboot/versions.toml` 中的默认仓库 URL |
@@ -525,7 +526,7 @@ FIRST_PART_START_MIB="16"
 
 | 对比维度 | NanoPi R3S (RK3566) | Radxa E20C (RK3528A) |
 | ----- | ----- | ----- |
-| **目标内核系列 (`kernel_series`)** | `6.18` (LTS，如 `v6.18.66`) | `7.3` (Stable，如 `v7.3.2`；非 LTS，需规划迁移) |
+| **目标内核系列 (`kernel_series`)** | `["6.18", "7.3"]`（同时构建 LTS + Stable） | `7.3` (Stable，如 `v7.3.2`；非 LTS，需规划迁移) |
 | **默认启用模式 (`modes`)** | `["minimal", "docker"]` | `["minimal", "docker"]` |
 | **板卡制造商 (`board_vendor`)** | `friendlyelec` | `radxa` |
 | **板卡状态 (`status`)** | `supported` | `testing` |
@@ -545,11 +546,12 @@ FIRST_PART_START_MIB="16"
 
 1. **触发方式与按需定向构建**：
    * **日常构建 (`push`)**：当 `platforms/**`、`kernel/**`、`uboot/**`、`scripts/**` 或工作流文件变更时自动触发；仅构建 `status` 为 `supported` 的板卡，且只构建其在 `board.toml` 中声明的默认 `modes` 列表；`testing`/`developing` 仅手动触发。
-   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_series`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
+   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`；内核系列由 `board.toml` 声明（R3S 默认同时构建 6.18 + 7.3），不再单独选择。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
+   * **LLVM 日常构建**：`build-bsp-llvm.yml` 每日探测 `DEFAULT_SERIES`（默认 `6.18 7.3`）的最新版本并同时构建；已存在对应 `bsp-<tag>` Release 的系列自动跳过。
 2. **作业结构**：
-   * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`。
-   * `build-board`（按 Board 并行，一个板卡一个 job）：
-     1. 编译 U-Boot **1 次**；
+   * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`（每板卡 × 每系列一项）。
+   * `build-board`（按 Board × 内核系列并行，一个组合一个 job）：
+     1. 编译 U-Boot **1 次**（该系列 job 内复用）；
      2. 对该板卡的每个 `mode`：6 级配置合并 → `check-config.sh` → `Image/modules/DTB` → `fdtoverlay` → 固件 → `package-bsp.sh` → `verify-bsp.sh`；
      3. 直接上传 GitHub Release asset。
    * **不使用 `actions/upload-artifact` / `download-artifact`**，最终 BSP tar 就是 Release asset；避免 artifact 存储配额导致 CI 失败。

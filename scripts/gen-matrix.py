@@ -281,6 +281,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--target-series", default=os.environ.get("TARGET_SERIES", ""))
     parser.add_argument("--target-mode", default=os.environ.get("TARGET_MODE", ""))
     parser.add_argument(
+        "--override-series-tags",
+        default=os.environ.get("OVERRIDE_SERIES_TAGS", ""),
+        help='按系列覆盖内核 tag（JSON，如 {"6.18":"v6.18.68","7.3":"v7.3.9"}）',
+    )
+    parser.add_argument(
         "--all",
         action="store_true",
         default=os.environ.get("INCLUDE_ALL", "").lower() in {"1", "true", "yes"},
@@ -302,6 +307,21 @@ def main() -> int:
     if override_kernel_tag:
         for series_meta in versions.get("series", {}).values():
             series_meta["tag"] = override_kernel_tag
+    # 按系列覆盖（优先于上面的全局 override），供 LLVM 工作流按
+    # kernel.org 探测结果同时构建多个系列。
+    if args.override_series_tags.strip():
+        try:
+            series_tags = json.loads(args.override_series_tags)
+        except json.JSONDecodeError as exc:
+            raise BspError(f"override-series-tags 不是合法 JSON: {exc}") from exc
+        if not isinstance(series_tags, dict):
+            raise BspError("override-series-tags 必须是 JSON 对象")
+        for series, tag in series_tags.items():
+            if series not in versions.get("series", {}):
+                raise BspError(f"override-series-tags: 未知内核系列 '{series}'")
+            if not isinstance(tag, str) or not tag:
+                raise BspError(f"override-series-tags: 系列 '{series}' 的 tag 必须是非空字符串")
+            versions["series"][series]["tag"] = tag
     override_uboot_tag = os.environ.get("OVERRIDE_UBOOT_TAG", "").strip()
 
     if args.target_series and args.target_series not in versions.get("series", {}):

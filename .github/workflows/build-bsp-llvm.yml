@@ -14,10 +14,6 @@ on:
         description: "SoC，例如 rk3566 / rk3528"
         required: false
         type: string
-      target_series:
-        description: "内核系列，例如 6.18 / 7.3（定时任务默认 7.3）"
-        required: false
-        type: string
       target_mode:
         description: "裁剪模式，例如 minimal / docker / media"
         required: false
@@ -35,8 +31,8 @@ on:
         required: false
         type: boolean
         default: false
-      override_kernel_tag:
-        description: "覆盖内核 tag（留空则自动探测该系列最新版）"
+      override_kernel_tags:
+        description: '按系列覆盖内核 tag（JSON，如 {"6.18":"v6.18.68","7.3":"v7.3.9"}；留空自动探测）'
         required: false
         type: string
       override_uboot_tag:
@@ -52,8 +48,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 定时任务默认追踪的内核系列与工具链
-  DEFAULT_SERIES: "7.3"
+  # 定时任务默认追踪的内核系列（同时构建，不再二选一）与工具链
+  DEFAULT_SERIES: "6.18 7.3"
   DEFAULT_TOOLCHAIN: "llvm"
 
 jobs:
@@ -62,76 +58,97 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       board_matrix: ${{ steps.matrix.outputs.board_matrix }}
-      resolved_kernel_tag: ${{ steps.probe.outputs.kernel_tag }}
-      release_tag: ${{ steps.probe.outputs.release_tag }}
       kernel_toolchain: ${{ steps.probe.outputs.kernel_toolchain }}
-      target_series: ${{ steps.probe.outputs.target_series }}
+      override_series_tags: ${{ steps.probe.outputs.override_series_tags }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - name: Probe latest kernel version & check existing release
+      - name: Probe latest kernels per series & check releases
         id: probe
         env:
           GH_TOKEN: ${{ github.token }}
-          SERIES: ${{ inputs.target_series || env.DEFAULT_SERIES }}
-          MANUAL_TAG: ${{ inputs.override_kernel_tag }}
+          SERIES_LIST: ${{ env.DEFAULT_SERIES }}
+          MANUAL_TAGS: ${{ inputs.override_kernel_tags }}
           TOOLCHAIN: ${{ inputs.kernel_toolchain || env.DEFAULT_TOOLCHAIN }}
         run: |
           set -euo pipefail
 
-          # 1. 确定目标内核 tag
-          if [ -n "$MANUAL_TAG" ]; then
-            KERNEL_TAG="$MANUAL_TAG"
-          else
-            # 从 kernel.org 官方 JSON 探测指定系列的最新稳定版
-            LATEST_VER="$(curl -fsSL https://www.kernel.org/releases.json | jq -r --arg s "$SERIES" '
-              [.releases[] | select(.version == $s or (.version | startswith($s + "."))) | .version] | first // empty
-            ')"
-            [ -n "$LATEST_VER" ] || { echo "未能从 kernel.org 探测到系列 ${SERIES} 的版本" >&2; exit 1; }
-            KERNEL_TAG="v${LATEST_VER}"
-          fi
+          MANUAL_TAGS="${MANUAL_TAGS:-}"
+          [ -n "$MANUAL_TAGS" ] || MANUAL_TAGS='{}'
+          echo "$MANUAL_TAGS" | jq -e 'type == "object"' >/dev/null \
+            || { echo "override_kernel_tags 必须是 JSON 对象" >&2; exit 1; }
 
-          RELEASE_TAG="bsp-${KERNEL_TAG}"
-          echo "kernel_tag=${KERNEL_TAG}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-          echo "kernel_toolchain=${TOOLCHAIN}" >> "$GITHUB_OUTPUT"
-          echo "target_series=${SERIES}" >> "$GITHUB_OUTPUT"
-
-          # 2. 定时任务检查 Release 是否已存在；存在则标记跳过
-          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
-            if gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-              echo "Release ${RELEASE_TAG} 已存在，本次定时任务跳过编译。"
-              echo "should_build=false" >> "$GITHUB_OUTPUT"
-              exit 0
+          # 1. 每个系列确定目标 tag：手工覆盖优先，否则探测 kernel.org 最新稳定版
+          series_json='[]'
+          for S in $SERIES_LIST; do
+            TAG="$(jq -r --arg s "$S" '.[$s] // empty' <<< "$MANUAL_TAGS")"
+            if [ -n "$TAG" ]; then
+              echo "系列 ${S} 使用手工 tag: ${TAG}"
+            else
+              LATEST_VER="$(curl -fsSL https://www.kernel.org/releases.json | jq -r --arg s "$S" '
+                [.releases[] | select(.version == $s or (.version | startswith($s + "."))) | .version] | first // empty
+              ')"
+              [ -n "$LATEST_VER" ] || { echo "未能从 kernel.org 探测到系列 ${S} 的版本" >&2; exit 1; }
+              TAG="v${LATEST_VER}"
             fi
-          fi
 
-          echo "准备构建: kernel=${KERNEL_TAG}, release=${RELEASE_TAG}, toolchain=${TOOLCHAIN}"
-          echo "should_build=true" >> "$GITHUB_OUTPUT"
+            RELEASE_TAG="bsp-${TAG}"
+            SHOULD_BUILD=true
+            # 2. 定时任务按系列检查 Release 是否已存在；存在则只跳过该系列
+            if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && \
+               gh release view "$RELEASE_TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "Release ${RELEASE_TAG} 已存在，定时任务跳过系列 ${S}"
+              SHOULD_BUILD=false
+            fi
+
+            series_json="$(jq -c \
+              --arg s "$S" --arg t "$TAG" --arg r "$RELEASE_TAG" --argjson b "$SHOULD_BUILD" \
+              '. + [{series: $s, kernel_tag: $t, release_tag: $r, should_build: $b}]' \
+              <<< "$series_json")"
+          done
+
+          OVERRIDES="$(jq -c 'map({key: .series, value: .kernel_tag}) | from_entries' <<< "$series_json")"
+          echo "kernel_toolchain=${TOOLCHAIN}" >> "$GITHUB_OUTPUT"
+          echo "series_json=${series_json}" >> "$GITHUB_OUTPUT"
+          echo "override_series_tags=${OVERRIDES}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Kernel series"
+            echo ""
+            echo "| series | kernel | release | build |"
+            echo "|---|---|---|---|"
+            jq -r '.[] | "| \(.series) | \(.kernel_tag) | \(.release_tag) | \(.should_build) |"' <<< "$series_json"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate board matrix
         id: matrix
         env:
-          SHOULD_BUILD: ${{ steps.probe.outputs.should_build }}
           TARGET_BOARD: ${{ inputs.target_board }}
           TARGET_SOC: ${{ inputs.target_soc }}
-          TARGET_SERIES: ${{ inputs.target_series }}
           TARGET_MODE: ${{ inputs.target_mode }}
           INCLUDE_ALL: ${{ inputs.include_all }}
-          OVERRIDE_KERNEL_TAG: ${{ steps.probe.outputs.kernel_tag }}
+          OVERRIDE_SERIES_TAGS: ${{ steps.probe.outputs.override_series_tags }}
           OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
+          SERIES_JSON: ${{ steps.probe.outputs.series_json }}
         run: |
-          if [ "$SHOULD_BUILD" != "true" ]; then
-            echo "board_matrix=[]" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python3 scripts/gen-matrix.py
+          set -euo pipefail
+          python3 scripts/gen-matrix.py > "$RUNNER_TEMP/matrix.json"
+          # 按系列合并 release/skip 决策；已存在 Release 的系列在定时任务中剔除
+          jq --argjson series "$SERIES_JSON" '
+            [ .boards[]
+              | . as $b
+              | ($series[] | select(.series == $b.series)) as $s
+              | select($s.should_build)
+              | $b + {kernel_tag: $s.kernel_tag, release_tag: $s.release_tag}
+            ]' "$RUNNER_TEMP/matrix.json" > "$RUNNER_TEMP/boards.json"
+          echo "board_matrix=$(jq -c . "$RUNNER_TEMP/boards.json")" >> "$GITHUB_OUTPUT"
 
   build-board:
-    name: board-${{ matrix.board_id }}
+    # 每个板卡 × 内核系列一个 job（默认 6.18 + 7.3）
+    name: board-${{ matrix.board_id }}-${{ matrix.series }}
     needs: setup
     if: ${{ needs.setup.outputs.board_matrix != '[]' }}
     runs-on: ubuntu-24.04
@@ -147,11 +164,11 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       BOARD_ID: ${{ matrix.board_id }}
       TARGET_BOARD: ${{ matrix.board_id }}
-      TARGET_SERIES: ${{ needs.setup.outputs.target_series }}
+      TARGET_SERIES: ${{ matrix.series }}
       TARGET_MODE: ${{ inputs.target_mode }}
-      OVERRIDE_KERNEL_TAG: ${{ needs.setup.outputs.resolved_kernel_tag }}
+      OVERRIDE_SERIES_TAGS: ${{ needs.setup.outputs.override_series_tags }}
       OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
-      RELEASE_TAG: ${{ needs.setup.outputs.release_tag }}
+      RELEASE_TAG: ${{ matrix.release_tag }}
       KERNEL_TOOLCHAIN: ${{ needs.setup.outputs.kernel_toolchain }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
