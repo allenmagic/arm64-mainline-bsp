@@ -111,6 +111,7 @@ minimal_common_asserts() {
 require_overlay_root() {
     require_symbols \
         CONFIG_BLK_DEV_INITRD \
+        CONFIG_BLK_DEV_LOOP \
         CONFIG_SQUASHFS \
         CONFIG_SQUASHFS_ZSTD \
         CONFIG_OVERLAY_FS
