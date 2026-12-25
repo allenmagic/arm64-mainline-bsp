@@ -96,9 +96,9 @@ output/
 
 | Workflow | 触发 | 说明 |
 |---|---|---|
-| `build-bsp-llvm.yml` | 每日定时（UTC 02:30）+ 手动 | 固定 R3S / rk3566 / docker，构建 6.18 & 7.3 × gcc & llvm；覆盖 `build-YYYYMMDD` Release 下 `<board_id>-<kver>-{gcc,llvm}.tar.zst` |
-| `build-bsp.yml` | 仅手动 | 通用板卡/模式参数化构建（用于其他板卡或调试） |
+| `build-kernel.yml` | 每日定时（UTC 02:30）+ 手动 | 固定 R3S / rk3566 / docker；同时构建 6.18 & 7.3 × gcc & llvm（4 个 job），覆盖 `build-YYYYMMDD` Release 下 `<board_id>-<kver>-{gcc,llvm}.tar.zst` |
 
+- 不再保留单独的通用 manual build 工作流，统一由 `build-kernel.yml` 完成；
 - 不使用 Actions artifacts；资产直接上传 GitHub Release；
 - 源码 / rkbin / ccache 使用 Actions cache；
 - `scripts/check-config.sh` 对各模式最终 `.config` 做正/负向断言（网络、容器、overlay-root、loop 等）。

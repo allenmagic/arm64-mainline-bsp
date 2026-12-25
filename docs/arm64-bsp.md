@@ -63,7 +63,7 @@ platforms/*/*/boards/*/*/board.toml + kernel/versions.toml + kernel/modes.toml +
 arm64-mainline-bsp/
 ├── .github/
 │   └── workflows/
-│       └── build-bsp.yml                        # 核心 CI/CD 流水线
+│       └── build-kernel.yml                     # 核心 CI/CD 流水线
 ├── scripts/
 │   ├── gen-matrix.py                            # 解析 TOML、校验层级/路径、生成 CI 矩阵
 │   ├── merge-kconfig.sh                         # 带 =y/=m 升格防降级保护的内核配置合并脚本
@@ -547,18 +547,19 @@ FIRST_PART_START_MIB="16"
 
 ## 5. CI/CD 流水线与产物发布
 
-1. **触发方式与按需定向构建**：
-   * **日常构建 (`push`)**：当 `platforms/**`、`kernel/**`、`uboot/**`、`scripts/**` 或工作流文件变更时自动触发；仅构建 `status` 为 `supported` 的板卡，且只构建其在 `board.toml` 中声明的默认 `modes` 列表；`testing`/`developing` 仅手动触发。
-   * **手动构建 (`workflow_dispatch`)**：支持 `target_board`、`target_soc`、`target_mode`、`include_all`、`override_kernel_tag`、`override_uboot_tag`；内核系列由 `board.toml` 声明（如 R3S 默认同时构建 6.18 + 7.3），不再单独选择。override 在 `gen-matrix.py` 阶段生效，并同步影响 `KERNEL_VERSION`/`KERNEL_RELEASE`。
-   * **LLVM 日常构建 (`build-bsp-llvm.yml`)**：BOARD_ID / SoC / 裁剪模式固定（`friendlyelec-nanopi-r3s` / `rk3566` / `docker`），触发时无参数、也不接受内核 tag / U-Boot tag 覆盖；每日探测 `DEFAULT_SERIES`（默认 `6.18 7.3`）最新版，并按 `KERNEL_TOOLCHAINS`（默认 `gcc llvm`）分别编译；所有系列/工具链并入同一个 `build-YYYYMMDD` Release，工具链只体现在制品名（`-gcc`/`-llvm`）与 `KERNEL_TOOLCHAIN`，不进入 `uname -r`；定时任务按系列检查当日 Release 中 gcc/llvm 资产是否齐套，齐套才跳过该系列。
+1. **触发方式与构建矩阵**：
+   * **每日定时 + 手动**：`build-kernel.yml` 每日 UTC 02:30 探测 kernel.org，并支持 `workflow_dispatch` 手动触发；不接受 `target_*` / 内核 tag / U-Boot tag 覆盖。
+   * **固定目标**：BOARD_ID / SoC / 裁剪模式固定为 `friendlyelec-nanopi-r3s` / `rk3566` / `docker`。
+   * **多系列 × 多工具链**：`DEFAULT_SERIES` 默认 `"6.18 7.3"`，`KERNEL_TOOLCHAINS` 默认 `"gcc llvm"`；一次运行展开为 4 个 `board-<board_id>-<series>-<toolchain>` job。
+   * 所有系列/工具链并入同一个 `build-YYYYMMDD` Release，工具链只体现在制品名（`-gcc`/`-llvm`）与 `KERNEL_TOOLCHAIN`，不进入 `uname -r`；定时任务按系列检查当日 Release 中 gcc/llvm 资产是否齐套，齐套才跳过该系列。
 2. **作业结构**：
    * `setup`：运行 `gen-matrix.py` 校验配置，输出 `board_matrix`（每板卡 × 每系列一项）。
-   * `build-board`（按 Board × 内核系列并行，一个组合一个 job）：
+   * `build-board`（按 Board × 内核系列 × 工具链并行，一个组合一个 job）：
      1. 编译 U-Boot **1 次**（该系列 job 内复用）；
      2. 对该板卡的每个 `mode`：6 级配置合并 → `check-config.sh` → `Image/modules/DTB` → `fdtoverlay` → 固件 → `package-bsp.sh` → `verify-bsp.sh`；
      3. 直接上传 GitHub Release asset。
    * **不使用 `actions/upload-artifact` / `download-artifact`**，最终 BSP tar 就是 Release asset；避免 artifact 存储配额导致 CI 失败。
-   * Release tag：tag push 使用 tag 本身；其他触发使用 `build-YYYYMMDD`。LLVM 每日构建与主 BSP 共用同一个 Release（GCC/LLVM 资产并存）；多个 job 并发创建时采用“view/create 失败也继续 upload”的容错方式。
+   * Release tag：tag push 使用 tag 本身；其他触发使用 `build-YYYYMMDD`。所有系列与 gcc/llvm 工具链共用同一个 Release；多个 job 并发创建时采用“view/create 失败也继续 upload”的容错方式。
 3. **缓存与容错**：
    * 源码缓存：`linux-src-<tag>`、`uboot-src-<tag>`、`rkbin-<commit>`。
    * ccache：`ccache-board-<board_id>-<kernel_tag>-<uboot_tag>-<hash>`，`hash` 覆盖 `kernel/**`、`platforms/**`、`uboot/**`。

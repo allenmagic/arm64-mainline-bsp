@@ -1,4 +1,4 @@
-name: build-bsp-llvm
+name: build-kernel
 
 on:
   schedule:
@@ -10,13 +10,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-bsp-llvm-${{ github.ref }}
+  group: build-kernel-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   # 板卡 / SoC / 裁剪模式固定为 friendlyelec-nanopi-r3s / rk3566 / docker，
-  # 不再提供触发时选择（见 setup 的 TARGET_* 与 build-board 的 TARGET_MODE）。
-  # 每个系列都探测 kernel.org 最新版，gcc/llvm 两两组合全部构建
+  # 不提供触发时选择（见 setup 的 TARGET_* 与 build-board 的 TARGET_MODE）。
+  # 同时构建 6.18（LTS）+ 7.3（stable）× gcc + llvm（共 4 个内核 job）；
+  # 每个系列都探测 kernel.org 最新版，产物为
+  #   <board_id>-<kver>-gcc.tar.zst / <board_id>-<kver>-llvm.tar.zst
   DEFAULT_SERIES: "6.18 7.3"
   KERNEL_TOOLCHAINS: "gcc llvm"
 
