@@ -1,7 +1,10 @@
 name: build-bsp
 
 on:
-  # 仅手动触发（workflow_dispatch）；不随 push 自动构建
+  # 仅手动触发（workflow_dispatch）；不随 push 自动构建。
+  # 构建板卡在 board.toml 中声明的全部内核系列与模式；
+  # R3S 当前为 kernel_series = ["6.18", "7.3"]、modes = ["docker"]，
+  # 即一次触发同时产出 6.18 与 7.3 的 docker 内核。
   workflow_dispatch:
     inputs:
       target_board:
@@ -12,19 +15,11 @@ on:
         description: "SoC，例如 rk3566 / rk3528"
         required: false
         type: string
-      target_mode:
-        description: "裁剪模式，例如 minimal（构建 minimal + minimal-systemd）/ docker / media"
-        required: false
-        type: string
       include_all:
         description: "包含 testing/developing 板卡"
         required: false
         type: boolean
         default: false
-      override_kernel_tag:
-        description: "覆盖内核 tag"
-        required: false
-        type: string
       override_uboot_tag:
         description: "覆盖 U-Boot tag"
         required: false
@@ -53,9 +48,7 @@ jobs:
         env:
           TARGET_BOARD: ${{ inputs.target_board }}
           TARGET_SOC: ${{ inputs.target_soc }}
-          TARGET_MODE: ${{ inputs.target_mode }}
           INCLUDE_ALL: ${{ inputs.include_all }}
-          OVERRIDE_KERNEL_TAG: ${{ inputs.override_kernel_tag }}
           OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
         run: python3 scripts/gen-matrix.py
 
@@ -81,8 +74,6 @@ jobs:
       TARGET_BOARD: ${{ matrix.board_id }}
       # 板卡级 job 按系列展开；local matrix 只生成本系列的 kernel/package 条目
       TARGET_SERIES: ${{ matrix.series }}
-      TARGET_MODE: ${{ inputs.target_mode }}
-      OVERRIDE_KERNEL_TAG: ${{ inputs.override_kernel_tag }}
       OVERRIDE_UBOOT_TAG: ${{ inputs.override_uboot_tag }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
