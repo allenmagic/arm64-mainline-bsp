@@ -27,11 +27,17 @@ done
 [ -f "$ACTUAL" ] || { echo "config 不存在: $ACTUAL" >&2; exit 2; }
 [ -f "$GOLDEN" ] || { echo "golden 不存在: $GOLDEN" >&2; exit 2; }
 
+# kver 唯一化：CONFIG_LOCALVERSION 末尾的 -<YYYYMMDD>-<sha8> 构建标识不参与比较，
+# 但保留基础 LOCALVERSION（group/mode）的差异检测。
+strip_build_id() {
+    sed -E 's/^(CONFIG_LOCALVERSION=".*)-[0-9]{8}-[0-9A-Za-z]+"$/\1"/'
+}
+
 normalize() {
     if [ "$YM_ONLY" -eq 1 ]; then
         grep -E '^CONFIG_[A-Za-z0-9_]+=(y|m)$' "$1" | sort
     else
-        grep -E '^CONFIG_[A-Za-z0-9_]+=' "$1" | sort
+        grep -E '^CONFIG_[A-Za-z0-9_]+=' "$1" | sort | strip_build_id
     fi
 }
 

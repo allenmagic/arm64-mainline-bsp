@@ -16,7 +16,7 @@ rootfs 上实机运行；内核默认同时构建 **6.18 LTS** 与 **7.3 stable*
 R3S 说明：
 
 - 只构建一个 `docker` profile（作为 minimal 的超集，供所有 rootfs 统一使用）；
-- `KERNEL_RELEASE = <ver>-friendlyelec-nanopi-r3s`，工具链不进入 `uname -r`；
+- `KERNEL_RELEASE = <ver>-friendlyelec-nanopi-r3s-<YYYYMMDD>-<sha8>`（末尾 `KERNEL_BUILD_ID` 为唯一构建标识，同版本重建也会得到新 kver），工具链不进入 `uname -r`；
 - 网口顺序固定：`eth0=WAN`（板载 GMAC，`=y`），`eth1=LAN`（PCIe RTL8111H，`CONFIG_R8169=m`）；
 - rootfs-overlay feature（`kernel/features/common/50-root-overlay.cfg`）内置：
   - `CONFIG_BLK_DEV_INITRD=y`、`CONFIG_RD_GZIP=y`
@@ -68,6 +68,8 @@ bash scripts/build-uboot.sh
 bash scripts/build-kernel.sh
 bash scripts/package-bsp.sh --board-dir ... --kernel-build ... --uboot-bin ... \
   --dtb ... --mode docker --output output/<name> --tar
+# kver 唯一化：gen-matrix 默认用 <UTC日期>-<git sha8>；可显式覆盖
+KERNEL_BUILD_ID=20261229-abc12345 python3 scripts/gen-matrix.py --target-board friendlyelec-nanopi-r3s
 bash scripts/verify-bsp.sh --bsp output/<name>.tar.zst
 ```
 

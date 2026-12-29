@@ -14,9 +14,11 @@ When GITHUB_OUTPUT is set, writes compact JSON arrays to:
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -29,6 +31,48 @@ except ModuleNotFoundError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parents[1]
 STATUSES = {"supported", "testing", "developing"}
 PARTITION_TABLES = {"gpt"}
+BUILD_ID_RE = re.compile(r"^[0-9]{8}-[0-9A-Za-z]+$")
+
+
+def _git_short_sha() -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", "--short=8", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if re.fullmatch(r"[0-9a-fA-F]{4,40}", out):
+            return out.lower()
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return "nogit"
+
+
+def resolve_kernel_build_id(explicit: str) -> str:
+    """kver 唯一化标识：YYYYMMDD-<sha8|nogit>。
+
+    - 显式 --kernel-build-id / KERNEL_BUILD_ID 优先；
+    - 否则取 BUILD_DATE（或 UTC 当天）+ GITHUB_SHA 前 8 位（或本地 git HEAD）；
+    - 同 kver 重建（含仅配置/模块变化）会得到不同 uname -r，避免 p2 模块目录冲突。
+    """
+    value = (explicit or os.environ.get("KERNEL_BUILD_ID", "")).strip()
+    if not value:
+        date = os.environ.get("BUILD_DATE", "").strip()
+        if not re.fullmatch(r"[0-9]{8}", date):
+            date = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
+        gh_sha = os.environ.get("GITHUB_SHA", "").strip()
+        if re.fullmatch(r"[0-9a-fA-F]{8,40}", gh_sha):
+            sha8 = gh_sha[:8].lower()
+        else:
+            sha8 = _git_short_sha()
+        if sha8 == "unknown":
+            sha8 = "nogit"
+        value = f"{date}-{sha8}"
+    if not BUILD_ID_RE.fullmatch(value):
+        raise BspError(
+            f"kernel build id 格式无效: {value!r}（期望 YYYYMMDD-<sha8|nogit>）"
+        )
+    return value
 
 
 class BspError(RuntimeError):
@@ -291,6 +335,11 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("INCLUDE_ALL", "").lower() in {"1", "true", "yes"},
         help="Include testing/developing boards even without explicit filters",
     )
+    parser.add_argument(
+        "--kernel-build-id",
+        default=os.environ.get("KERNEL_BUILD_ID", ""),
+        help="kver 唯一化标识（YYYYMMDD-<sha8>；默认 BUILD_DATE/GITHUB_SHA 或 git HEAD）",
+    )
     parser.add_argument("--quiet", action="store_true")
     return parser.parse_args()
 
@@ -329,6 +378,8 @@ def main() -> int:
     kernel_toolchain = os.environ.get("KERNEL_TOOLCHAIN", "").strip()
     if kernel_toolchain and kernel_toolchain not in {"gcc", "llvm"}:
         raise BspError(f"KERNEL_TOOLCHAIN 必须是 gcc / llvm（当前 '{kernel_toolchain}'）")
+
+    kernel_build_id = resolve_kernel_build_id(args.kernel_build_id)
 
     if args.target_series and args.target_series not in versions.get("series", {}):
         raise BspError(f"unknown target series: {args.target_series}")
@@ -450,7 +501,8 @@ def main() -> int:
                     "mode": mode_name,
                     "kernel_group": board["kernel_group"],
                     "kernel_group_id": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
-                    "localversion": f"-{board['kernel_group']}{mode_suffix}",
+                    "localversion": f"-{board['kernel_group']}{mode_suffix}-{kernel_build_id}",
+                    "build_id": kernel_build_id,
                     "kernel_tag": kernel_version["tag"],
                     "kernel_repo": kernel_version["repo"],
                     "base": "allnoconfig" if profile_fragments else "defconfig",
@@ -481,11 +533,13 @@ def main() -> int:
                 "series": series,
                 "mode": mode_name,
                 "kernel_group": f"{sv}-{soc}-{series}-{mode_name}-{board['kernel_group']}",
-                "kernel_localversion": f"-{board['kernel_group']}{mode_suffix}",
+                "kernel_localversion": f"-{board['kernel_group']}{mode_suffix}-{kernel_build_id}",
+                "kernel_build_id": kernel_build_id,
                 "kernel_tag": kernel_version["tag"],
                 "kernel_version": kernel_version["tag"].lstrip("v"),
                 "kernel_release": (
                     f"{kernel_version['tag'].lstrip('v')}-{board['kernel_group']}{mode_suffix}"
+                    f"-{kernel_build_id}"
                 ),
                 "kernel_toolchain": kernel_toolchain,
                 "uboot_tag": override_uboot_tag or board["uboot"]["tag"],

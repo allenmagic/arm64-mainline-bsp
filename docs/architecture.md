@@ -430,7 +430,7 @@ extra_firmware_files = []
 
 > **纯 fragment profile**：R3S minimal 使用 `allnoconfig + 10-whitelist/20-values/30-auto-deny/40-safe-cuts`，最终产出 851 `=y` + 6 `=m`，`Image` 约 9.6 MiB。`30-auto-deny` 处理 Kconfig `select`/默认值自动开启的符号；`40-safe-cuts` 在保留 sing-box（`NFT_QUEUE`/`NETFILTER_NETLINK_QUEUE`）和 LED `HEARTBEAT`/`NETDEV` 的前提下继续裁剪。docker profile 为 912 `=y` + 16 `=m`，保留容器栈与 `NFT_FIB_*`，仍是纯 nftables。CI 用 `tests/golden/` 做最终 config diff。
 >
-> **`uname -r` 规则**：单模式板卡写入 `CONFIG_LOCALVERSION="-<kernel_group>"`，`uname -r = <KERNEL_VERSION>-<kernel_group>`（R3S 只构建 docker，例如 `7.3.9-friendlyelec-nanopi-r3s`）；多模式板卡才追加 `-<mode>`。工具链（gcc/llvm）不进入 `uname -r`。默认 `kernel_group = BOARD_ID`；多块板卡需要共享同一内核时，在各自 `board.toml` 中设置相同的 `kernel_group`。
+> **`uname -r` 规则**：`uname -r = <KERNEL_VERSION>-<kernel_group>[-<mode>]-<build_id>`，其中 `build_id = <YYYYMMDD>-<sha8|nogit>` 为唯一构建标识（`KERNEL_BUILD_ID`，由 `gen-matrix.py` 生成：CI 取当日 UTC 日期 + `GITHUB_SHA` 前 8 位；本地可 `--kernel-build-id` / 环境变量覆盖）。单模式板卡不追加 `-<mode>`（R3S 只构建 docker，例如 `7.3.9-friendlyelec-nanopi-r3s-20261229-abc12345`）。工具链（gcc/llvm）不进入 `uname -r`。默认 `kernel_group = BOARD_ID`；多块板卡需要共享同一内核时，在各自 `board.toml` 中设置相同的 `kernel_group`。**同一内核版本重建（配置/补丁/模块变化）会得到新的 kver**，避免 p2 `/lib/modules/<kver>` 目录覆盖活跃版本。
 
 **配置合并硬性约束**：
 
@@ -488,7 +488,7 @@ extra_firmware_files = []
     └── firmware/                        # 板卡与模式所需微码固件
 ```
 
-`<kernel_release> = <KERNEL_VERSION>-<KERNEL_GROUP>`（单模式板卡；多模式追加 `-<MODE>`，默认 `KERNEL_GROUP = BOARD_ID`），对应 `uname -r`；制品目录名仍使用基础版本 `<kver>`。
+`<kernel_release> = <KERNEL_VERSION>-<KERNEL_GROUP>[-<MODE>]-<BUILD_ID>`（`BUILD_ID = <YYYYMMDD>-<sha8|nogit>`；单模式板卡不追加 `-<MODE>`，默认 `KERNEL_GROUP = BOARD_ID`），对应 `uname -r`；制品目录名/资产名仍使用基础版本 `<KERNEL_VERSION>`。
 
 **Host 侧输出约定**：`output/` 只保留 `<board_id>-<kver>/` 与同名 `.tar.zst`；内核/U-Boot 构建树、模块 staging 等中间产物放在 `cache/build/`，避免与发布产物混杂。
 
@@ -505,9 +505,10 @@ BOARD_STATUS="testing"
 KERNEL_SERIES="7.3"
 KERNEL_MODE="docker"
 KERNEL_VERSION="7.3.2"
-# R3S 单模式：KERNEL_RELEASE="7.3.9-friendlyelec-nanopi-r3s"
-# 多模式板卡：追加 -<mode>
-KERNEL_RELEASE="7.3.2-radxa-e20c-docker"
+# R3S 单模式：KERNEL_RELEASE="7.3.9-friendlyelec-nanopi-r3s-20261229-abc12345"
+# 多模式板卡：在 group 后追加 -<mode>
+KERNEL_RELEASE="7.3.2-radxa-e20c-docker-20261229-abc12345"
+KERNEL_BUILD_ID="20261229-abc12345"
 KERNEL_GROUP="radxa-e20c"
 UBOOT_VERSION="v2026.07"
 DTB_PATH="rockchip/rk3528-radxa-e20c.dtb"

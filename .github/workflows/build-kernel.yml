@@ -19,6 +19,8 @@ env:
   # 同时构建 6.18（LTS）+ 7.3（stable）× gcc + llvm（共 4 个内核 job）；
   # 每个系列都探测 kernel.org 最新版，产物为
   #   <board_id>-<kver>-gcc.tar.zst / <board_id>-<kver>-llvm.tar.zst
+  # uname -r（KERNEL_RELEASE）末尾带唯一构建标识 <YYYYMMDD>-<sha8>，
+  # 保证同日/同 tag 重建得到不同 kver（避免 p2 模块目录覆盖活跃版本）。
   DEFAULT_SERIES: "6.18 7.3"
   KERNEL_TOOLCHAINS: "gcc llvm"
 
@@ -30,6 +32,7 @@ jobs:
       board_matrix: ${{ steps.matrix.outputs.board_matrix }}
       override_series_tags: ${{ steps.probe.outputs.override_series_tags }}
       release_tag: ${{ steps.probe.outputs.release_tag }}
+      kernel_build_id: ${{ steps.probe.outputs.kernel_build_id }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -46,8 +49,11 @@ jobs:
           set -euo pipefail
 
           # 所有系列/工具链共用同一个每日 Release：build-YYYYMMDD
-          RELEASE_TAG="build-$(date -u +%Y%m%d)"
-          echo "release tag: ${RELEASE_TAG}"
+          BUILD_DATE="$(date -u +%Y%m%d)"
+          RELEASE_TAG="build-${BUILD_DATE}"
+          # kver 唯一化标识：写入 CONFIG_LOCALVERSION 末尾（见 gen-matrix.py）
+          KERNEL_BUILD_ID="${BUILD_DATE}-${GITHUB_SHA:0:8}"
+          echo "release tag: ${RELEASE_TAG} (kernel build id: ${KERNEL_BUILD_ID})"
 
           # 定时任务：先取该 Release 现有 assets，按系列判断 gcc/llvm 是否都已产出
           ASSETS=""
@@ -89,6 +95,7 @@ jobs:
 
           OVERRIDES="$(jq -c 'map({key: .series, value: .kernel_tag}) | from_entries' <<< "$series_json")"
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "kernel_build_id=${KERNEL_BUILD_ID}" >> "$GITHUB_OUTPUT"
           echo "series_json=${series_json}" >> "$GITHUB_OUTPUT"
           echo "override_series_tags=${OVERRIDES}" >> "$GITHUB_OUTPUT"
 
@@ -110,6 +117,7 @@ jobs:
           OVERRIDE_SERIES_TAGS: ${{ steps.probe.outputs.override_series_tags }}
           SERIES_JSON: ${{ steps.probe.outputs.series_json }}
           TOOLCHAINS: ${{ env.KERNEL_TOOLCHAINS }}
+          KERNEL_BUILD_ID: ${{ steps.probe.outputs.kernel_build_id }}
         run: |
           set -euo pipefail
           python3 scripts/gen-matrix.py > "$RUNNER_TEMP/matrix.json"
@@ -151,6 +159,7 @@ jobs:
       TARGET_SERIES: ${{ matrix.series }}
       TARGET_MODE: docker
       OVERRIDE_SERIES_TAGS: ${{ needs.setup.outputs.override_series_tags }}
+      KERNEL_BUILD_ID: ${{ needs.setup.outputs.kernel_build_id }}
       RELEASE_TAG: ${{ matrix.release_tag }}
       KERNEL_TOOLCHAIN: ${{ matrix.toolchain }}
       GH_TOKEN: ${{ github.token }}

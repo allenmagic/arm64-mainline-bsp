@@ -5,7 +5,7 @@
 #   KERNEL_REPO, KERNEL_TAG, KERNEL_SRC, BASE, MODE, STAGE, WORK
 # 可选 env:
 #   PROFILE_FRAGMENTS / FEATURES / EXTRA_FEATURES / BOARD_CFGS / DTB_TARGETS（换行分隔）
-#   SOC_CFG, SERIES_EXTRA, KERNEL_LOCALVERSION, JOBS
+#   SOC_CFG, SERIES_EXTRA, KERNEL_LOCALVERSION, KERNEL_BUILD_ID, JOBS
 #   LLVM=1（启用 Clang/LLD 构建，默认走 GCC）
 #   KERNEL_LTO_THIN=1（仅 LLVM=1 时生效，默认开启 ThinLTO）
 set -euo pipefail
@@ -87,6 +87,16 @@ if [ -n "${KERNEL_LOCALVERSION:-}" ]; then
     # Kconfig 对重复字符串会拼接，必须先删掉再写唯一一条。
     sed -i '/^CONFIG_LOCALVERSION=/d' "$O/.config"
     echo "CONFIG_LOCALVERSION=\"$KERNEL_LOCALVERSION\"" >> "$O/.config"
+elif [ -n "${KERNEL_BUILD_ID:-}" ]; then
+    # 未显式给出完整 KERNEL_LOCALVERSION 时，在 profile 的基础 LOCALVERSION 上
+    # 追加构建标识（YYYYMMDD-<sha8>）保证 kver 唯一。
+    case "${KERNEL_BUILD_ID}" in
+        [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*) ;;
+        *) echo "KERNEL_BUILD_ID 格式无效: ${KERNEL_BUILD_ID}（期望 YYYYMMDD-<sha8|nogit>）" >&2; exit 1 ;;
+    esac
+    _cur_lv="$(sed -n 's/^CONFIG_LOCALVERSION="\(.*\)"$/\1/p' "$O/.config" | tail -n 1)"
+    sed -i '/^CONFIG_LOCALVERSION=/d' "$O/.config"
+    echo "CONFIG_LOCALVERSION=\"${_cur_lv}-${KERNEL_BUILD_ID}\"" >> "$O/.config"
 fi
 
 # LLVM 模式下默认启用 ThinLTO（可通过 KERNEL_LTO_THIN=0 关闭）

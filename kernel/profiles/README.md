@@ -11,7 +11,7 @@ make allnoconfig
   → SoC kernel.cfg
   → Board kernel.cfg（多板并集）
   → Series extra.cfg
-  → CONFIG_LOCALVERSION
+  → CONFIG_LOCALVERSION = "-<kernel_group>[-<mode>]-<build_id>"
   → make olddefconfig
   → golden config diff / check-config.sh
 ```
@@ -29,6 +29,25 @@ profile fragment 之后合并，因此可以覆盖 `30-auto-deny.cfg` 中的 den
 mode 还可以通过 `variants` 声明其在 CI 中展开后的产物集合。`minimal` 声明为
 `["minimal", "minimal-systemd"]`，因此 CI 选择 `TARGET_MODE=minimal` 时会构建
 两个内核产物；单独选择 `TARGET_MODE=minimal-systemd` 时只构建 systemd 变体。
+
+## kver 唯一化（KERNEL_BUILD_ID）
+
+`20-values.cfg` 里的 `CONFIG_LOCALVERSION` 只是基础值；`gen-matrix.py` 会生成完整的
+`KERNEL_LOCALVERSION`（`build-kernel.sh` 用 `KERNEL_LOCALVERSION` 覆盖 profile 值），
+末尾追加唯一构建标识：
+
+```text
+CONFIG_LOCALVERSION=-<kernel_group>[-<mode>]-<YYYYMMDD>-<sha8|nogit>
+uname -r = <版本号>-<kernel_group>[-<mode>]-<YYYYMMDD>-<sha8|nogit>
+```
+
+- 默认：UTC 当天 `YYYYMMDD` + `GITHUB_SHA` 前 8 位（本地回退 `git rev-parse --short=8 HEAD`）；
+- 覆盖：`KERNEL_BUILD_ID=...` 环境变量或 `gen-matrix.py --kernel-build-id ...`；
+- 目的：同一内核版本重建（配置/补丁/模块变化）会得到不同 kver，p2
+  `/lib/modules/<kver>` 不会覆盖设备上活跃/上一版本模块目录；
+- `package-bsp.sh` 按 `<version>-<group>[-<mode>]-<YYYYMMDD>-<token>` 解析
+  `KERNEL_VERSION`（制品/资产名仍用基础版本）与 `KERNEL_BUILD_ID`；
+- `scripts/diff-config.sh` 比较 golden 时忽略 `CONFIG_LOCALVERSION` 末尾的构建标识。
 
 ## 文件约定
 

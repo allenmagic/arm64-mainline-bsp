@@ -101,15 +101,15 @@ PY
 BOARD_ID="${BOARD_VENDOR}-${BOARD}"
 TOOLCHAIN_SUFFIX=""
 [ -n "$TOOLCHAIN" ] && TOOLCHAIN_SUFFIX="-${TOOLCHAIN}"
-# 单模式板卡: <version>-<group>；多模式板卡: <version>-<group>-<mode>。
-# 工具链不再进入 kernel release（仅用于产物名 / BOARD_META）。
-case "$KERNEL_RELEASE" in
-    *-"$KERNEL_GROUP") KERNEL_VERSION="${KERNEL_RELEASE%-"$KERNEL_GROUP"}" ;;
-    *-"$KERNEL_GROUP"-"$MODE") KERNEL_VERSION="${KERNEL_RELEASE%-"$KERNEL_GROUP"-"$MODE"}" ;;
-    *)
-        fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_GROUP}[-${MODE}]' 结尾；请检查 CONFIG_LOCALVERSION"
-        ;;
-esac
+# 形状: <version>-<group>[-<mode>]-<build_id>
+#   build_id = YYYYMMDD-<sha8|nogit>（kver 唯一化，见 kernel/profiles/README.md）
+# 工具链不进入 kernel release（仅用于产物名 / BOARD_META）。
+if [[ "$KERNEL_RELEASE" =~ ^(.+)-${KERNEL_GROUP}(-${MODE})?-([0-9]{8}-[0-9A-Za-z]+)$ ]]; then
+    KERNEL_VERSION="${BASH_REMATCH[1]}"
+    KERNEL_BUILD_ID="${BASH_REMATCH[3]}"
+else
+    fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_GROUP}[-${MODE}]-<YYYYMMDD>-<sha8>' 结尾；请检查 CONFIG_LOCALVERSION/KERNEL_BUILD_ID"
+fi
 if [ -z "$OUT" ]; then
     OUT="output/${BOARD_ID}-${KERNEL_VERSION}${TOOLCHAIN_SUFFIX}"
 fi
@@ -161,6 +161,7 @@ KERNEL_TOOLCHAIN="$TOOLCHAIN"
 KERNEL_VERSION="$KERNEL_VERSION"
 KERNEL_RELEASE="$KERNEL_RELEASE"
 KERNEL_GROUP="$KERNEL_GROUP"
+KERNEL_BUILD_ID="$KERNEL_BUILD_ID"
 UBOOT_VERSION="$UBOOT_VERSION"
 DTB_PATH="$DTB_TARGET"
 CONSOLE_DEV="$CONSOLE_DEV"

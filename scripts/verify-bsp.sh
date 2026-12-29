@@ -65,7 +65,7 @@ if [ -f "$META" ]; then
     . "$META"
     for key in \
         BOARD_ID SOC_VENDOR SOC BOARD_VENDOR KERNEL_SERIES KERNEL_MODE \
-        KERNEL_VERSION KERNEL_RELEASE UBOOT_VERSION DTB_PATH CONSOLE_DEV CONSOLE_BAUD \
+        KERNEL_VERSION KERNEL_RELEASE KERNEL_BUILD_ID UBOOT_VERSION DTB_PATH CONSOLE_DEV CONSOLE_BAUD \
         IMAGE_PARTITION_TABLE BOOTLOADER_FILE BOOTLOADER_SEEK_SECTORS \
         FIRST_PART_START_MIB; do
         if [ -z "${!key:-}" ]; then
@@ -75,6 +75,16 @@ if [ -f "$META" ]; then
     done
 
     KREL="${KERNEL_RELEASE:-${KERNEL_VERSION:-unknown}}"
+    if [ -n "${KERNEL_BUILD_ID:-}" ]; then
+        if [[ ! "${KREL}" =~ -${KERNEL_BUILD_ID}$ ]]; then
+            fail "KERNEL_RELEASE 未以 '-${KERNEL_BUILD_ID}' 结尾: ${KREL}"
+            FAILURES=$((FAILURES + 1))
+        fi
+        if [[ ! "${KERNEL_BUILD_ID}" =~ ^[0-9]{8}-[0-9A-Za-z]+$ ]]; then
+            fail "KERNEL_BUILD_ID 格式无效: ${KERNEL_BUILD_ID}（期望 YYYYMMDD-<sha8|nogit>）"
+            FAILURES=$((FAILURES + 1))
+        fi
+    fi
     require_file "$DIR/boot/vmlinuz-${KREL}"
     require_file "$DIR/boot/Image"
     require_file "$DIR/boot/config-${KREL}"
