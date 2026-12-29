@@ -85,7 +85,6 @@ print(f"BOARD_MODEL={q('board_model')}")
 print(f"BOARD_STATUS={q('status')}")
 print(f"SOC_VENDOR={q('soc_vendor')}")
 print(f"SOC={q('soc')}")
-print(f"KERNEL_SERIES={q('kernel_series')}")
 print(f"UBOOT_VERSION={shlex.quote(str(d['uboot']['tag']))}")
 print(f"DTB_TARGET={shlex.quote(str(d['kernel']['dtb_target']))}")
 print(f"DTB_OUTPUT_NAME={shlex.quote(str(d['kernel']['dtb_output_name']))}")
@@ -110,6 +109,15 @@ if [[ "$KERNEL_RELEASE" =~ ^(.+)-${KERNEL_GROUP}(-${MODE})?-([0-9]{8}-[0-9A-Za-z
 else
     fatal "kernel release '$KERNEL_RELEASE' 不以 '-${KERNEL_GROUP}[-${MODE}]-<YYYYMMDD>-<sha8>' 结尾；请检查 CONFIG_LOCALVERSION/KERNEL_BUILD_ID"
 fi
+# 构建系列：优先使用调用方 env（build-kernel.yml 按 series 展开），否则由内核版本推导
+# （board.toml 的 kernel_series 可能是数组，只用于 CI 展开，不直接写入 BOARD_META.env）
+KERNEL_SERIES="${KERNEL_SERIES:-}"
+if [ -z "$KERNEL_SERIES" ]; then
+    KERNEL_SERIES="$(printf '%s' "$KERNEL_RELEASE" | cut -d- -f1 | cut -d. -f1-2)"
+fi
+case "$KERNEL_SERIES" in
+    ''|*[!A-Za-z0-9._-]*) fatal "KERNEL_SERIES 含非法字符: '${KERNEL_SERIES}'" ;;
+esac
 if [ -z "$OUT" ]; then
     OUT="output/${BOARD_ID}-${KERNEL_VERSION}${TOOLCHAIN_SUFFIX}"
 fi
